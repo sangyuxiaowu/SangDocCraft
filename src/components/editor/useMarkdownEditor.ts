@@ -6,13 +6,17 @@ import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { search, searchKeymap } from '@codemirror/search';
 import { createEditorTheme, type EditorTypography } from './editorTheme';
 import { getInitialFoldBlocks, headingBackgrounds, markdownBlockFolding, markdownHighlighting, markdownSupport, markdownTabBinding } from './markdownExtensions';
+import { aiReviewExtension, aiReviewTheme, getReviewPositions } from './aiReview';
+import type { DiffReviewSession } from '../../types/ai';
 
 interface MarkdownEditorOptions {
   value: string;
   documentId: string;
   isDark: boolean;
   typography: EditorTypography;
-  reviewing: boolean;
+  reviewSession?: DiffReviewSession | null;
+  onAcceptHunk?: (id: string) => void;
+  onRejectHunk?: (id: string) => void;
   onChange: (value: string) => void;
   onSelectionChange: (value: string) => void;
   onPaste: (event: ClipboardEvent, view: EditorView) => void;
@@ -30,6 +34,9 @@ export function useMarkdownEditor(options: MarkdownEditorOptions) {
   optionsRef.current = options;
   const themeRef = useRef(new Compartment());
   const editableRef = useRef(new Compartment());
+  const reviewRef = useRef(new Compartment());
+  const reviewStartedRef = useRef<string | null>(null);
+  const reviewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollFrameRef = useRef(0);
   const expectedScrollTopRef = useRef<number | null>(null);
 
@@ -119,7 +126,9 @@ export function useMarkdownEditor(options: MarkdownEditorOptions) {
       }),
       placeholder('在此处输入或粘贴您的 Markdown 文档内容...'),
       themeRef.current.of(createEditorTheme(current.isDark, current.typography)),
-      editableRef.current.of([EditorView.editable.of(!current.reviewing), EditorState.readOnly.of(current.reviewing)]),
+      editableRef.current.of([EditorView.editable.of(!current.reviewSession), EditorState.readOnly.of(!!current.reviewSession)]),
+      aiReviewTheme,
+      reviewRef.current.of([]),
       EditorView.contentAttributes.of({ 'aria-label': 'Markdown 编辑器', spellcheck: 'false' }),
       EditorView.updateListener.of((update) => {
         const latest = optionsRef.current;
@@ -169,6 +178,8 @@ export function useMarkdownEditor(options: MarkdownEditorOptions) {
       savedEditorStates.delete(current.documentId);
       savedEditorStates.set(current.documentId, view.state);
       if (savedEditorStates.size > 5) savedEditorStates.delete(savedEditorStates.keys().next().value!);
+      if (reviewTimerRef.current) clearTimeout(reviewTimerRef.current);
+      reviewTimerRef.current = null;
       cancelAnimationFrame(scrollFrameRef.current);
       expectedScrollTopRef.current = null;
       view.destroy();
@@ -196,10 +207,55 @@ export function useMarkdownEditor(options: MarkdownEditorOptions) {
   useLayoutEffect(() => {
     viewRef.current?.dispatch({ effects: [
       themeRef.current.reconfigure(createEditorTheme(options.isDark, options.typography)),
-      editableRef.current.reconfigure([EditorView.editable.of(!options.reviewing), EditorState.readOnly.of(options.reviewing)]),
+      editableRef.current.reconfigure([EditorView.editable.of(!options.reviewSession), EditorState.readOnly.of(!!options.reviewSession)]),
     ] });
     viewRef.current?.requestMeasure();
-  }, [options.isDark, options.typography, options.reviewing, options.documentId]);
+  }, [options.isDark, options.typography, !!options.reviewSession, options.documentId]);
+
+  useLayoutEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const session = options.reviewSession;
+    const matchesOriginal = !!session && view.state.doc.eq(view.state.toText(session.originalText));
+    const resolveHunk = (id: string, action: 'accept' | 'reject') => {
+      if (action === 'accept') optionsRef.current.onAcceptHunk?.(id);
+      else optionsRef.current.onRejectHunk?.(id);
+      if (reviewTimerRef.current) clearTimeout(reviewTimerRef.current);
+      reviewTimerRef.current = setTimeout(() => {
+        reviewTimerRef.current = null;
+        const latest = optionsRef.current.reviewSession;
+        const currentView = viewRef.current;
+        if (!latest || latest.id !== session?.id || !currentView || !currentView.state.doc.eq(currentView.state.toText(latest.originalText))) return;
+        const positions = getReviewPositions(currentView.state.doc, latest.hunks);
+        const index = positions.findIndex(position => position.hunk.id === id);
+        const next = [...positions.slice(index + 1), ...positions.slice(0, Math.max(0, index))]
+          .find(position => position.hunk.status === 'pending' && position.hunk.id !== id);
+        if (next) navigateToPosition(next.from);
+      }, 500);
+    };
+    const effects: StateEffect<unknown>[] = [reviewRef.current.reconfigure(session && matchesOriginal ? aiReviewExtension(session, {
+      accept: id => resolveHunk(id, 'accept'),
+      reject: id => resolveHunk(id, 'reject'),
+    }) : [])];
+    if (session && matchesOriginal) {
+      const positions = getReviewPositions(view.state.doc, session.hunks);
+      const folds = new Map<number, { from: number; to: number }>();
+      for (const position of positions) {
+        foldedRanges(view.state).between(position.from, position.to, (from, to) => { folds.set(from, { from, to }); });
+      }
+      for (const fold of folds.values()) effects.push(unfoldEffect.of(fold));
+    }
+    view.dispatch({ effects });
+    if (session && matchesOriginal && reviewStartedRef.current !== session.id) {
+      reviewStartedRef.current = session.id;
+      const first = getReviewPositions(view.state.doc, session.hunks).find(position => position.hunk.status === 'pending');
+      if (first) navigateToPosition(first.from);
+    } else if (!session) {
+      reviewStartedRef.current = null;
+      if (reviewTimerRef.current) clearTimeout(reviewTimerRef.current);
+      reviewTimerRef.current = null;
+    }
+  }, [options.reviewSession, options.value, options.documentId]);
 
   return { hostRef, viewRef, navigateToPosition, scrollToPosition };
 }

@@ -10,10 +10,11 @@ import { redo, undo } from '@codemirror/commands';
 import { replaceAll, SearchQuery, searchPanelOpen, setSearchQuery } from '@codemirror/search';
 import { Editor, getSelectionStats, type EditorHandle } from './Editor';
 import type { DiffReviewSession } from '../types/ai';
+import { acceptHunk, createDiffHunks } from '../utils/diffUtils';
 
 let documentCounter = 0;
 
-function renderEditor(value: string, onNavigateToPreview = vi.fn(), scrollSyncEnabled = false, documentId = `test-document-${++documentCounter}`) {
+function renderEditor(value: string, onNavigateToPreview = vi.fn(), scrollSyncEnabled = false, documentId = `test-document-${++documentCounter}`, reviewActions: { onAcceptHunk?: (id: string) => void; onRejectHunk?: (id: string) => void; onApplyResolution?: () => void } = {}) {
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -34,6 +35,7 @@ function renderEditor(value: string, onNavigateToPreview = vi.fn(), scrollSyncEn
         saveStatus="saved"
         lastSavedAt={null}
         reviewSession={reviewSession}
+        {...reviewActions}
       />
     </StrictMode>,
   ));
@@ -63,6 +65,7 @@ describe('Editor keyboard indentation', () => {
     act(() => roots.forEach((root) => root.unmount()));
     roots.length = 0;
     document.body.innerHTML = '';
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -287,6 +290,73 @@ describe('Editor keyboard indentation', () => {
     expect(rendered.view.state.readOnly).toBe(false);
     expect(rendered.view.state.selection.main.from).toBe(3);
     expect(foldedRanges(rendered.view.state).size).toBe(1);
+  });
+
+  it('reviews changes inside the visible editor and supports read-only search', () => {
+    const originalText = 'before\nold\nafter';
+    const modifiedText = `before\nhttps://example.com/${'long'.repeat(100)}\nafter`;
+    const hunks = createDiffHunks(originalText, modifiedText);
+    const onAcceptHunk = vi.fn();
+    const onApplyResolution = vi.fn();
+    const rendered = renderEditor(originalText, vi.fn(), false, undefined, { onAcceptHunk, onApplyResolution });
+    roots.push(rendered.root);
+    const session: DiffReviewSession = { id: 'inline-review', originalText, modifiedText, hunks, createdAt: '' };
+    rendered.render(originalText, undefined, 'dark', session);
+
+    expect(rendered.view.state.doc.toString()).toBe(originalText);
+    expect(rendered.content.closest('.hidden')).toBeNull();
+    expect(rendered.container.querySelector('.cm-ai-review-removed')?.textContent).toBe('old');
+    expect(rendered.container.querySelector('.cm-ai-review-added')?.textContent).toContain(modifiedText.split('\n')[1]);
+    expect(rendered.container.querySelector<HTMLButtonElement>('[aria-label="接受此处修改"]')).not.toBeNull();
+    expect(rendered.container.querySelector('[aria-label="接受此处修改"]')?.getAttribute('aria-pressed')).toBe('false');
+    const finish = Array.from(rendered.container.querySelectorAll('button')).find(button => button.textContent?.includes('完成审查'))!;
+    expect(finish.disabled).toBe(true);
+    act(() => rendered.container.querySelector<HTMLButtonElement>('[aria-label="接受此处修改"]')!.click());
+    const change = hunks.find(hunk => hunk.type === 'change')!;
+    expect(onAcceptHunk).toHaveBeenCalledWith(change.id);
+    rendered.render(originalText, undefined, 'dark', { ...session, hunks: acceptHunk(hunks, change.id) });
+    expect(rendered.container.querySelector('[aria-label="接受此处修改"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(finish.disabled).toBe(false);
+    act(() => finish.click());
+    expect(onApplyResolution).toHaveBeenCalledOnce();
+    act(() => rendered.container.querySelector<HTMLButtonElement>('[aria-label="查找和替换"]')!.click());
+    expect(searchPanelOpen(rendered.view.state)).toBe(true);
+    expect(rendered.container.querySelector('.cm-search button[name="replaceAll"]')).toBeNull();
+    expect(rendered.onChange).not.toHaveBeenCalled();
+  });
+
+  it('expands folded changes and hides stale review decorations after external edits', () => {
+    const originalText = '```text\none\ntwo\nthree\nfour\n```';
+    const modifiedText = originalText.replace('three', 'changed');
+    const rendered = renderEditor(originalText);
+    roots.push(rendered.root);
+    const session: DiffReviewSession = { id: 'fold-review', originalText, modifiedText, hunks: createDiffHunks(originalText, modifiedText), createdAt: '' };
+    expect(foldedRanges(rendered.view.state).size).toBe(1);
+    rendered.render(originalText, undefined, 'dark', session);
+    expect(foldedRanges(rendered.view.state).size).toBe(0);
+    expect(rendered.container.querySelector('.cm-ai-review-removed')?.textContent).toBe('three');
+    rendered.render('external change', undefined, 'dark', session);
+    expect(rendered.container.querySelector('.cm-ai-review-widget')).toBeNull();
+    expect(rendered.container.textContent).toContain('正文已变化');
+    expect(rendered.onChange).not.toHaveBeenCalled();
+  });
+
+  it('moves to the next pending change after resolving one', () => {
+    vi.useFakeTimers();
+    const originalText = 'first\nold one\nmiddle\nold two\nlast';
+    const modifiedText = 'first\nnew one\nmiddle\nnew two\nlast';
+    const hunks = createDiffHunks(originalText, modifiedText);
+    const onAcceptHunk = vi.fn();
+    const rendered = renderEditor(originalText, vi.fn(), false, undefined, { onAcceptHunk });
+    roots.push(rendered.root);
+    const session: DiffReviewSession = { id: 'navigate-review', originalText, modifiedText, hunks, createdAt: '' };
+    rendered.render(originalText, undefined, 'dark', session);
+    expect(rendered.view.state.selection.main.from).toBe(originalText.indexOf('old one'));
+    act(() => rendered.container.querySelector<HTMLButtonElement>('[aria-label="接受此处修改"]')!.click());
+    const firstHunk = hunks.find(hunk => hunk.type === 'change')!;
+    rendered.render(originalText, undefined, 'dark', { ...session, hunks: acceptHunk(hunks, firstHunk.id) });
+    act(() => vi.advanceTimersByTime(500));
+    expect(rendered.view.state.selection.main.from).toBe(originalText.indexOf('old two'));
   });
 
   it('expands the target fold for explicit navigation but not passive scrolling', () => {

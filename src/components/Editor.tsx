@@ -26,7 +26,12 @@ import {
   GitPullRequest,
   Settings,
   RotateCcw,
-  Search
+  Search,
+  Check,
+  CheckCheck,
+  ChevronDown,
+  ChevronUp,
+  X
 } from 'lucide-react';
 import { openSearchPanel } from '@codemirror/search';
 import { getPageBreakInsertion } from '../utils/pageBreaks';
@@ -38,9 +43,10 @@ import { createDocumentAsset } from '../utils/documentPackage';
 import { putDocumentAsset } from '../utils/imageRepository';
 import { registerAssetUrl } from '../utils/assetUrlRegistry';
 import { DiffReviewSession } from '../types/ai';
-import { AiDiffReviewPanel } from './ai/AiDiffReviewPanel';
 import { useMarkdownEditor } from './editor/useMarkdownEditor';
+import { getReviewPositions } from './editor/aiReview';
 import { getMarkdownFoldBlocks } from './editor/markdownExtensions';
+import { getDiffSummary } from '../utils/diffUtils';
 import type { EditorTypography } from './editor/editorTheme';
 import type { DocumentColors } from '../utils/documentColors';
 
@@ -135,7 +141,7 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
   const [selectedText, setSelectedText] = useState('');
   const isDark = uiMode === 'dark';
   const { hostRef, viewRef, navigateToPosition, scrollToPosition } = useMarkdownEditor({
-    value, documentId, isDark, typography: editorTypography, reviewing: !!reviewSession,
+    value, documentId, isDark, typography: editorTypography, reviewSession, onAcceptHunk, onRejectHunk,
     onChange, onSelectionChange: setSelectedText, onPaste: handlePaste,
     scrollSyncEnabled, onNavigateToPreview, onScrollPositionChange,
   });
@@ -390,9 +396,8 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => {
             const view = viewRef.current;
-            if (view && !reviewSession) openSearchPanel(view);
+            if (view) openSearchPanel(view);
           }}
-          disabled={!!reviewSession}
           className={`p-1.5 rounded transition disabled:opacity-40 ${btnHoverClass}`}
           title="查找和替换 (Ctrl+F / Cmd+F)"
           aria-label="查找和替换"
@@ -495,23 +500,44 @@ export const Editor = forwardRef<EditorHandle, EditorProps>(({
 
       </div>
 
+      {reviewSession && (() => {
+        const summary = getDiffSummary(reviewSession.hunks);
+        const matchesOriginal = value.replace(/\r\n/g, '\n') === reviewSession.originalText.replace(/\r\n/g, '\n');
+        const reviewButton = 'inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded border px-2.5 text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 disabled:cursor-not-allowed disabled:opacity-40';
+        const neutralButton = isDark
+          ? 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800 hover:text-white'
+          : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900';
+        const navigateChange = (direction: 1 | -1) => {
+          const view = viewRef.current;
+          if (!view || !matchesOriginal) return;
+          const positions = getReviewPositions(view.state.doc, reviewSession.hunks);
+          const cursor = view.state.selection.main.from;
+          const target = direction === 1
+            ? positions.find(position => position.from > cursor) ?? positions[0]
+            : [...positions].reverse().find(position => position.from < cursor) ?? positions[positions.length - 1];
+          if (target) navigateToPosition(target.from);
+        };
+        return (
+          <div className={`shrink-0 flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 border-b text-xs ${isDark ? 'bg-[#121212] border-[#2A2A2A]' : 'bg-slate-50 border-slate-200'}`}>
+            <span className="font-medium">AI 修改：{summary.totalChanges} 处 <span className={summary.pendingCount ? (isDark ? 'text-amber-400' : 'text-amber-700') : (isDark ? 'text-emerald-400' : 'text-emerald-700')}>· 待确认 {summary.pendingCount} 处</span></span>
+            {!matchesOriginal && <span className="text-rose-500">正文已变化，无法显示行内差异</span>}
+            <div className="flex items-center gap-1">
+              <button type="button" className={`${reviewButton} ${neutralButton} w-7 px-0`} onClick={() => navigateChange(-1)} disabled={!matchesOriginal} title="上一处变更" aria-label="上一处变更"><ChevronUp className="w-4 h-4" /></button>
+              <button type="button" className={`${reviewButton} ${neutralButton} w-7 px-0`} onClick={() => navigateChange(1)} disabled={!matchesOriginal} title="下一处变更" aria-label="下一处变更"><ChevronDown className="w-4 h-4" /></button>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button type="button" className={`${reviewButton} ${isDark ? 'border-emerald-800 bg-emerald-950/40 text-emerald-300 hover:bg-emerald-900/60' : 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'}`} onClick={onAcceptAllHunks}><CheckCheck className="w-3.5 h-3.5" />全部接受</button>
+              <button type="button" className={`${reviewButton} ${neutralButton}`} onClick={onRejectAllHunks}><RotateCcw className="w-3.5 h-3.5" />全部保留原文</button>
+              <button type="button" className={`${reviewButton} border-blue-600 bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-100 ${isDark ? 'disabled:border-zinc-700 disabled:bg-zinc-800 disabled:text-zinc-400' : 'disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-500'}`} disabled={summary.pendingCount > 0} onClick={onApplyResolution}><Check className="w-3.5 h-3.5" />完成审查</button>
+              <button type="button" className={`${reviewButton} ${neutralButton} w-7 px-0`} onClick={onCancelReview} title="取消审查" aria-label="取消审查"><X className="w-4 h-4" /></button>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Editor Content Area */}
       <div className={`flex-1 relative flex overflow-hidden ${isDark ? 'bg-[#0A0A0A]' : 'bg-white'}`}>
-        <div ref={hostRef} className={`w-full h-full min-w-0 ${reviewSession ? 'hidden' : ''}`} />
-        {reviewSession && (
-          <AiDiffReviewPanel
-            sessionId={reviewSession.id}
-            hunks={reviewSession.hunks}
-            onAcceptHunk={onAcceptHunk || (() => {})}
-            onRejectHunk={onRejectHunk || (() => {})}
-            onAcceptAll={onAcceptAllHunks || (() => {})}
-            onRejectAll={onRejectAllHunks || (() => {})}
-            onApplyResolution={onApplyResolution || (() => {})}
-            onCancelReview={onCancelReview || (() => {})}
-            isDark={isDark}
-            description={reviewSession.description}
-          />
-        )}
+        <div ref={hostRef} className="w-full h-full min-w-0" />
       </div>
 
       {/* Editor Footer Status */}
