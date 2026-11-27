@@ -84,8 +84,8 @@ vi.mock('./utils/imageRepository', () => ({
 }));
 vi.mock('./utils/assetStorage', () => ({ saveConversationImage }));
 vi.mock('./components/HeaderBar', () => ({
-  HeaderBar: ({ onSaveDocument, onSaveAs, onOpenWelcome, saveError }: ComponentProps<typeof HeaderBar>) => (
-    <><button onClick={onSaveDocument}>保存</button><button onClick={onSaveAs}>另存为</button><button onClick={onOpenWelcome}>返回欢迎页</button><span data-testid="save-error">{saveError}</span></>
+  HeaderBar: ({ onSaveDocument, onSaveAs, onOpenWelcome, onToggleAiAssistant, saveError }: ComponentProps<typeof HeaderBar>) => (
+    <><button onClick={onSaveDocument}>保存</button><button onClick={onSaveAs}>另存为</button><button onClick={onOpenWelcome}>返回欢迎页</button><button onClick={onToggleAiAssistant}>切换 AI 面板</button><span data-testid="save-error">{saveError}</span></>
   ),
 }));
 vi.mock('./utils/modalDialog', () => ({ modal: { confirm, alert } }));
@@ -131,13 +131,13 @@ vi.mock('./components/WelcomeDashboard', () => ({
   ),
 }));
 vi.mock('./components/ai/DocumentAssistant', () => ({
-  DocumentAssistant: ({ toolContext, documentId, initialData, onChange, onStorageReady, onBusyChange }: ComponentProps<typeof import('./components/ai/DocumentAssistant').DocumentAssistant>) => {
+  DocumentAssistant: ({ open, toolContext, documentId, initialData, onChange, onStorageReady, onBusyChange }: ComponentProps<typeof import('./components/ai/DocumentAssistant').DocumentAssistant>) => {
     useEffect(() => {
       onStorageReady(documentId, async () => { await beforeAiDataLoad(); return initialData ?? { snapshot: null, images: [] }; });
       onBusyChange(documentId, false);
       return () => onStorageReady(documentId, null);
     }, [documentId, initialData, onStorageReady, onBusyChange]);
-    return <><button onClick={() => onChange(documentId)}>AI 变更</button><button onClick={() => onBusyChange(documentId, true)}>AI 开始</button><button onClick={() => onBusyChange(documentId, false)}>AI 完成</button><button onClick={() => { void toolContext.onSaveDocumentImage?.(new Blob(['image'], { type: 'image/png' }), 'AI 图片说明', new AbortController().signal); }}>保存 AI 图片</button><button onClick={() => { void toolContext.onStartDiffReview({
+    return <><span data-testid="ai-panel-state">{open ? '打开' : '关闭'}</span><button onClick={() => onChange(documentId)}>AI 变更</button><button onClick={() => onBusyChange(documentId, true)}>AI 开始</button><button onClick={() => onBusyChange(documentId, false)}>AI 完成</button><button onClick={() => { void toolContext.onSaveDocumentImage?.(new Blob(['image'], { type: 'image/png' }), 'AI 图片说明', new AbortController().signal); }}>保存 AI 图片</button><button onClick={() => { void toolContext.onStartDiffReview({
       id: 'review', originalText: 'first', modifiedText: 'second',
       hunks: createDiffHunks('first', 'second'), createdAt: new Date().toISOString(),
     }); }}>开始审查</button></>;
@@ -464,6 +464,19 @@ describe('document saving', () => {
     expect(container.querySelector('[data-testid="body"]')?.textContent).toBe('first');
     expect(container.querySelector('output')?.textContent).toBe('unsaved');
     expect(openDocumentWindow).not.toHaveBeenCalled();
+  });
+
+  it('closes the AI panel when returning to the welcome page and keeps it closed when resuming', async () => {
+    await act(async () => { root.render(<App />); });
+    await act(async () => { click('新建'); });
+    await act(async () => { click('切换 AI 面板'); });
+    expect(container.querySelector('[data-testid="ai-panel-state"]')?.textContent).toBe('打开');
+    await act(async () => { click('返回欢迎页'); });
+    expect(container.querySelector('[data-testid="ai-panel-state"]')?.textContent).toBe('关闭');
+    await act(async () => { click('继续编辑'); });
+    expect(container.querySelector('[data-testid="ai-panel-state"]')?.textContent).toBe('关闭');
+    await act(async () => { click('切换 AI 面板'); });
+    expect(container.querySelector('[data-testid="ai-panel-state"]')?.textContent).toBe('打开');
   });
 
   it('preserves unsaved changes as a draft before closing the current document', async () => {

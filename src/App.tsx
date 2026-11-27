@@ -530,6 +530,7 @@ export default function App() {
   const handleNewDocument = () => {
     void refreshUnsavedDrafts();
     refreshRecentDocs();
+    setIsAiFloatOpen(false);
     setIsWelcomeOpen(true);
   };
 
@@ -919,11 +920,7 @@ export default function App() {
         saveError={saveError}
         lastSavedAt={lastSavedAt}
         saveTarget={documentPath || browserFile ? '本地文件' : '浏览器草稿'}
-        onOpenWelcome={() => {
-          void refreshUnsavedDrafts();
-          refreshRecentDocs();
-          setIsWelcomeOpen(true);
-        }}
+        onOpenWelcome={handleNewDocument}
         onNewDocument={handleNewDocument}
         onOpenDocument={() => void handleOpenDocument()}
         onSaveDocument={() => void handleSaveDocument()}
@@ -1188,7 +1185,7 @@ export default function App() {
 
       <DocumentAssistant
         key={documentId}
-        open={isAiFloatOpen}
+        open={isAiFloatOpen && !isWelcomeOpen}
         onOpenChange={setIsAiFloatOpen}
         toolContext={aiToolContext}
         documentId={documentId}
