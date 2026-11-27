@@ -71,11 +71,11 @@ export const AI_TOOL_DEFINITIONS: Record<AiToolName, AiToolDefinition> = {
     type: 'function',
     function: {
       name: 'save_image',
-      description: '将当前对话中的图片保存到文档图片资源，设置图片说明并返回可插入正文的 @images 引用。保存后如需插入正文，使用正文编辑工具。',
+      description: '将当前对话中的临时图片保存到文档图片资源，设置图片说明并返回可插入正文的 @images 引用。保存后如需插入正文，使用正文编辑工具。',
       parameters: {
         type: 'object',
         properties: {
-          imageId: { type: 'string', minLength: 1, description: '当前对话图片 ID，来自生图、抠图或对话附件。' },
+          imageId: { type: 'string', minLength: 1, description: '当前对话图片 ID 或 @chat/<id>，来自生图、抠图或对话附件。' },
           description: { type: 'string', minLength: 1, maxLength: 500, description: '图片内容说明，用于文档图片管理。' },
         },
         required: ['imageId', 'description'],

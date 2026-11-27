@@ -37,7 +37,7 @@ describe('document assistant defaults', () => {
     const controller = new AbortController();
     const importer = createAiImageImporter(loadImage, saveImage, controller.signal);
     await importer('generated-id', '生图说明');
-    await importer('removed-id', '抠图说明');
+    await importer('@chat/removed-id', '抠图说明');
     expect(saveImage).toHaveBeenNthCalledWith(1, generated, '生图说明', controller.signal);
     expect(saveImage).toHaveBeenNthCalledWith(2, removed, '抠图说明', controller.signal);
     await expect(importer('missing-id', '说明')).rejects.toThrow('找不到该图片');

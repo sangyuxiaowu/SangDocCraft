@@ -11,7 +11,7 @@ import {
   type AiConfig, type FloatingStore, type RegenerateContext, type SessionImage,
 } from 'sang-ai-kit';
 import { buildAiTools, DEFAULT_SYSTEM_PROMPT, type AiToolContext } from '../../utils/aiAssistantService';
-import { adaptAiTools } from '../../utils/aiKitTools';
+import { adaptAiTools, createImageReadTools, createImageReferenceLoader } from '../../utils/aiKitTools';
 import { AiAssistantBusyError, createAiDocumentStorage, type AiDocumentData } from '../../utils/aiDocumentStorage';
 import type { AiToolName } from '../../utils/aiToolDefinitions';
 
@@ -39,6 +39,7 @@ export const documentToolLabels: Record<AiToolName, [string, string]> = {
   update_page_layout_config: ['修改页面布局', 'Update page layout'],
   update_toc_config: ['修改目录配置', 'Update table of contents'],
 };
+const toolLabels: Record<string, [string, string]> = { ...documentToolLabels, read_image: ['查看图片', 'View image'] };
 type DocumentAiConfig = AiConfig & { sangDocCraftQuickSnippetsVersion?: number };
 export function initializeQuickSnippets(config: DocumentAiConfig): DocumentAiConfig {
   if (config.sangDocCraftQuickSnippetsVersion === 1) return config;
@@ -71,7 +72,7 @@ export function createAiImageImporter(
 ): NonNullable<AiToolContext['onImportAiImage']> {
   return async (imageId, description) => {
     signal.throwIfAborted();
-    const image = await loadImage(imageId);
+    const image = await loadImage(imageId.startsWith('@chat/') ? imageId.slice(6) : imageId);
     if (!image) throw new Error('当前对话中找不到该图片。');
     if (!saveImage) throw new Error('当前文档无法接收对话图片。');
     signal.throwIfAborted();
@@ -144,6 +145,7 @@ export function DocumentAssistant({ open, onOpenChange, documentId, toolContext,
   };
   const assistant = useAssistant(async (entries, events) => {
     const { endpoint, model } = resolveSelection(config);
+    const loadImageReference = createImageReferenceLoader(toolContext.documentId, events.loadImage);
     const messages = entries.filter(entry => entry.content.trim() || entry.images?.length).map(entry => ({
       role: entry.role,
       content: entry.content,
@@ -151,17 +153,20 @@ export function DocumentAssistant({ open, onOpenChange, documentId, toolContext,
       images: entry.role === 'user' ? entry.images?.map(image => `attachment://${image.id}`) : undefined,
     }));
     let generatedImage: SessionImage | undefined;
+    let readImagePreview: SessionImage | undefined;
     await createResponsesSender({
       baseURL: endpoint.endpoint, apiKey: endpoint.apiKey, model: model.modelId,
       instructions: config.systemPrompt, maxOutputTokens: model.maxTokens,
-      tools: adaptAiTools(buildAiTools({
+      tools: [...adaptAiTools(buildAiTools({
         ...toolContext,
         onImportAiImage: createAiImageImporter(events.loadImage, toolContext.onSaveDocumentImage, events.signal),
-      })),
-      builtIn: { config, features: documentAiFeatures, loadImage: events.loadImage, saveImage: events.saveImage, askQuestions: events.askQuestions, onImage: image => { generatedImage = image; } },
+      })), ...createImageReadTools(model.supportsVision, loadImageReference, events.saveImage, image => { readImagePreview = image; })],
+      builtIn: { config, features: documentAiFeatures, loadImage: loadImageReference, saveImage: events.saveImage, askQuestions: events.askQuestions, onImage: image => { generatedImage = image; } },
       onReasoning: events.onReasoning, onUsage: events.onUsage, onTool: tool => {
         if (tool.name === 'generate_image' && tool.status === 'running') generatedImage = undefined;
-        events.onTool(tool.name === 'generate_image' && tool.status === 'success' && generatedImage ? { ...tool, image: generatedImage } : tool);
+        if (tool.name === 'read_image' && tool.status === 'running') readImagePreview = undefined;
+        const image = tool.status === 'success' ? (tool.name === 'generate_image' ? generatedImage : tool.name === 'read_image' ? readImagePreview : undefined) : undefined;
+        events.onTool(image ? { ...tool, image } : tool);
       },
       history: events.history, onHistory: events.onHistory, onLimit: events.onLimit,
       shouldYield: events.shouldYield, supportsVision: model.supportsVision, loadImage: events.loadImage,
@@ -195,7 +200,7 @@ export function DocumentAssistant({ open, onOpenChange, documentId, toolContext,
     assistant={{ ...assistant, loading: assistant.loading || configLoading, loadError: assistant.loadError || configError, keyError, reloadConfig }}
     floating={floating} language="zh" theme={isDark ? 'dark' : 'light'} open={open} onOpenChange={onOpenChange}
     title="AI 助手" emptyTitle="AI 助手" emptyDescription="与助手一起编辑文档。"
-    quickSnippets={config.quickSnippets ?? []} features={documentAiFeatures} active={{ model: active.model }} toolLabels={documentToolLabels}
+    quickSnippets={config.quickSnippets ?? []} features={documentAiFeatures} active={{ model: active.model }} toolLabels={toolLabels}
     imageToolsEnabled={imageModels.length > 0} maxImageAttachments={Math.max(4, ...imageModels.map(model => model.maxReferenceImages ?? 1))}
     loadImage={(sessionId, imageId) => memory.images.loadImage(sessionId, imageId)} createImageUpload={createImageUpload}
     imageModelForTool={tool => {
