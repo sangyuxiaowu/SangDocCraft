@@ -50,7 +50,14 @@ async function accessStore<T>(
 export async function rememberBrowserFile(handle: DocumentFileHandle): Promise<BrowserDocumentFile> {
   const files: BrowserDocumentFile[] = await accessStore('handles', 'readonly', store => store.getAll());
   for (const file of files) {
-    if (await handle.isSameEntry(file.handle)) {
+    let sameEntry: boolean;
+    try {
+      sameEntry = await handle.isSameEntry(file.handle);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') continue;
+      throw error;
+    }
+    if (sameEntry) {
       const updated = { id: file.id, handle };
       await accessStore('handles', 'readwrite', store => store.put(updated));
       return updated;
