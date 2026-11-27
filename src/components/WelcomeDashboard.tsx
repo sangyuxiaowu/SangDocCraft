@@ -54,6 +54,7 @@ interface WelcomeDashboardProps {
   // Templates & Actions
   onSelectTemplate: (template: DocumentTemplateItem) => void;
   onOpenLocalFile: () => void;
+  onOpenWordDocument?: () => void;
   onOpenAbout: () => void;
   // Drafts and local files share the recent document list.
   drafts: DocumentDraftSummary[];
@@ -79,6 +80,7 @@ export const WelcomeDashboard: React.FC<WelcomeDashboardProps> = ({
   isTauri,
   onSelectTemplate,
   onOpenLocalFile,
+  onOpenWordDocument,
   onOpenAbout,
   drafts,
   onRestoreDraft,
@@ -199,6 +201,21 @@ export const WelcomeDashboard: React.FC<WelcomeDashboardProps> = ({
 
           {/* Right Header Controls */}
           <div className="flex items-center gap-2 shrink-0">
+          {/* Open Word Document */}
+          <button
+            type="button"
+            onClick={onOpenWordDocument}
+            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border text-xs font-semibold transition ${
+              isDark
+                ? 'bg-zinc-800 hover:bg-zinc-700 border-zinc-700 text-zinc-200'
+                : 'bg-white hover:bg-slate-100 border-slate-300 text-slate-700 shadow-xs'
+            }`}
+            title="打开本地 .docx 文件并导入为 Markdown"
+          >
+            <FolderOpen className="w-4 h-4 text-orange-500" />
+            <span>打开 Word 文档</span>
+          </button>
+
           {/* Open Local .sdc Document */}
           <button
             type="button"

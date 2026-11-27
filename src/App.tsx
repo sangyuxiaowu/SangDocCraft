@@ -197,6 +197,7 @@ export default function App() {
   const configPanelRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<EditorHandle>(null);
   const documentFileInputRef = useRef<HTMLInputElement>(null);
+  const wordFileInputRef = useRef<HTMLInputElement>(null);
   const isOpeningDocumentRef = useRef(false);
   const hasPwaFileLaunchRef = useRef(false);
   const initializedRef = useRef(false);
@@ -803,6 +804,54 @@ export default function App() {
     }
   };
 
+  const handleOpenWordDocument = () => {
+    wordFileInputRef.current?.click();
+  };
+
+  const handleImportWordFile = async (file: File) => {
+    if (isOpeningDocumentRef.current) return;
+    isOpeningDocumentRef.current = true;
+    setIsLoadingDocument(true);
+    try {
+      const { importDocxFile } = await import('./utils/docxImporter');
+      const imported = await importDocxFile(file);
+      const importedId = crypto.randomUUID();
+      await protectDocumentSession(importedId);
+      clearDocumentAssetUrls();
+      await Promise.all(imported.assets.map(asset => putDocumentAsset(importedId, asset)));
+
+      const title = file.name.replace(/\.docx$/i, '').trim() || '未命名文档';
+      const now = new Date().toISOString();
+      const importedMeta = { ...structuredClone(DEFAULT_DOCUMENT_META), title };
+      setDocumentId(importedId);
+      setDocumentCreatedAt(now);
+      setDocumentPath(undefined);
+      setBrowserFile(undefined);
+      setDocumentSettings({ historyEnabled: false, historyIdleMinutes: 10 });
+      setHistory([]);
+      setInitialAiData(undefined);
+      setMeta(importedMeta);
+      setTheme(theme);
+      setMarkdown(imported.markdown);
+      setIsDocumentDirty(true);
+      setHasActiveDocument(true);
+      hasActiveDocumentRef.current = true;
+      setIsWelcomeOpen(false);
+      await refreshAssets(importedId);
+      await refreshUnsavedDrafts();
+    } catch (error) {
+      setIsLoadingDocument(false);
+      await modal.alert({
+        title: '导入 Word 文档失败',
+        message: error instanceof Error ? error.message : '无法读取该 Word 文档',
+        type: 'error',
+      });
+    } finally {
+      isOpeningDocumentRef.current = false;
+      setIsLoadingDocument(false);
+    }
+  };
+
   const handleDeleteCustomTheme = (id: string) => {
     setCustomThemes((themes) => themes.filter((item) => item.id !== id));
     if (theme.id === id) handlePresetThemeChange(builtinThemes[0]);
@@ -924,6 +973,7 @@ export default function App() {
         onOpenWelcome={handleNewDocument}
         onNewDocument={handleNewDocument}
         onOpenDocument={() => void handleOpenDocument()}
+        onOpenWordDocument={handleOpenWordDocument}
         onSaveDocument={() => void handleSaveDocument()}
         onSaveAs={isTauriEnvironment() || supportsBrowserSavePicker() ? () => void handleSaveAs() : undefined}
         onOpenHistory={() => setShowHistory(true)}
@@ -1092,6 +1142,18 @@ export default function App() {
 
       {/* Document File Input for Open */}
       <input
+        ref={wordFileInputRef}
+        type="file"
+        accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        className="hidden"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (file) void handleImportWordFile(file);
+          event.target.value = '';
+        }}
+      />
+
+      <input
         ref={documentFileInputRef}
         type="file"
         accept=".sdc,application/vnd.sangdoccraft.document+zip"
@@ -1169,6 +1231,7 @@ export default function App() {
         isTauri={isTauriEnvironment()}
         onSelectTemplate={handleSelectTemplate}
         onOpenLocalFile={handleOpenDocument}
+        onOpenWordDocument={handleOpenWordDocument}
         onOpenAbout={() => setShowAboutModal(true)}
         drafts={unsavedDrafts}
         onRestoreDraft={handleRestoreDraft}

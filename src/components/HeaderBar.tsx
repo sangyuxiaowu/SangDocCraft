@@ -44,6 +44,7 @@ interface HeaderBarProps {
   onOpenWelcome: () => void;
   onNewDocument: () => void;
   onOpenDocument: () => void;
+  onOpenWordDocument?: () => void;
   onSaveDocument: () => void;
   onSaveAs?: () => void;
   onOpenHistory: () => void;
@@ -73,6 +74,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onOpenWelcome,
   onNewDocument,
   onOpenDocument,
+  onOpenWordDocument,
   onSaveDocument,
   onSaveAs,
   onOpenHistory,
@@ -239,6 +241,22 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                     <div className="min-w-0 flex-1">
                       <div className="font-semibold">新建文档</div>
                       <div className={`text-[10px] truncate ${isDark ? 'text-zinc-500' : 'text-slate-400'}`}>选择模板或创建空白文档</div>
+                    </div>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      onOpenWordDocument();
+                      setActiveDropdown(null);
+                    }}
+                    className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-medium flex items-center gap-2.5 transition ${
+                      isDark ? 'hover:bg-zinc-800 text-zinc-200' : 'hover:bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    <FilePlus2 className="w-4 h-4 text-orange-500 shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <div className="font-semibold">打开 Word 文档</div>
+                      <div className={`text-[10px] truncate ${isDark ? 'text-zinc-500' : 'text-slate-400'}`}>仅支持 .docx，导入为 Markdown 与图片</div>
                     </div>
                   </button>
 
