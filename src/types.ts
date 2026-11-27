@@ -1,4 +1,5 @@
 import type { DocumentChatSession } from './types/ai';
+import type { AiDocumentData } from './utils/aiDocumentStorage';
 
 export type ViewMode = 'split' | 'edit' | 'preview';
 export type ThemeMode = 'system' | 'light' | 'dark';
@@ -260,6 +261,7 @@ export interface SangDocument {
   settings: DocumentSettings;
   history: DocumentHistoryEntry[];
   chatSessions: DocumentChatSession[];
+  aiData?: AiDocumentData;
   assets: DocumentAsset[];
 }
 

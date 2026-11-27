@@ -3,6 +3,7 @@ import { PRESET_THEMES } from '../data/presetThemes';
 import { DEFAULT_DOCUMENT_META } from '../data/defaultDocumentMeta';
 import { CURRENT_DOCUMENT_FORMAT_VERSION, migrateDocumentData } from './documentMigrations';
 import { getActiveDocumentIds, withDocumentStorageLock } from './documentSession';
+import type { AiDocumentData } from './aiDocumentStorage';
 import {
   clearDocumentAssets,
   cleanupOrphanDocumentAssets,
@@ -25,6 +26,7 @@ export interface DocumentDraft {
   theme: DocumentTheme;
   settings: DocumentSettings;
   history: DocumentHistoryEntry[];
+  aiData?: AiDocumentData;
   savedToSdc?: boolean;
 }
 

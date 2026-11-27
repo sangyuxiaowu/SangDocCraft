@@ -94,6 +94,8 @@ export const SYSTEM_PROMPT = DEFAULT_SYSTEM_PROMPT;
 export interface AiToolContext {
   markdown: string;
   documentId?: string;
+  onImportAiImage?: (imageId: string, description: string) => Promise<{ id: string; fileName: string; description: string; reference: string }>;
+  onSaveDocumentImage?: (image: Blob, description: string, signal: AbortSignal) => Promise<{ id: string; fileName: string; description: string; reference: string }>;
   getMeta: () => DocumentMeta;
   /** 读取当前真实主题（App 侧的 ref 实时值）：工具必须以它为基线，避免闭包里的旧快照覆盖用户改动 */
   getTheme: () => DocumentTheme;
@@ -440,6 +442,16 @@ export function buildAiTools(context: AiToolContext): AiToolRuntime[] {
           reference: assetScope === 'library' ? `@library/${id}` : `@images/${id}`
         }));
         return JSON.stringify({ total: assets.length, assets }, null, 2);
+      }
+    },
+    {
+      definition: AI_TOOL_DEFINITIONS.save_image,
+      timeoutMs: 0,
+      handler: async (args) => {
+        if (typeof args.imageId !== 'string' || !args.imageId.trim()) throw new AiToolExecutionError('invalid_arguments', 'imageId 必须是当前对话的图片 ID。');
+        if (typeof args.description !== 'string' || !args.description.trim() || args.description.trim().length > 500) throw new AiToolExecutionError('invalid_arguments', '图片说明必须为 1 到 500 个字符。');
+        if (!context.documentId || !context.onImportAiImage) throw new AiToolExecutionError('system_failure', '当前文档无法接收对话图片。');
+        return JSON.stringify(await context.onImportAiImage(args.imageId.trim(), args.description.trim()));
       }
     },
     {

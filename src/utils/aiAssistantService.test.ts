@@ -5,6 +5,10 @@ import { getRegisteredThemes } from '../themes/themeRegistry';
 import type { DocumentHistoryEntry, DocumentMeta, DocumentSettings, DocumentTheme } from '../types';
 import { buildAiTools, DEFAULT_SYSTEM_PROMPT } from './aiAssistantService';
 import { deleteAsset, putDocumentAsset, putLibraryAsset } from './imageRepository';
+import { saveConversationImage } from './assetStorage';
+import { createAiDocumentStorage } from './aiDocumentStorage';
+import { createAiImageImporter } from '../components/ai/DocumentAssistant';
+import { adaptAiTools } from './aiKitTools';
 
 const defaultMeta: DocumentMeta = {
   ...DEFAULT_DOCUMENT_META,
@@ -17,13 +21,14 @@ const staticMetaContext = {
 };
 
 describe('AI assistant setting tools', () => {
-  const createTools = (markdown: string, sessions: string[] = [], documentId?: string) => {
+  const createTools = (markdown: string, sessions: string[] = [], documentId?: string, onImportAiImage?: import('./aiAssistantService').AiToolContext['onImportAiImage']) => {
     let theme = structuredClone(getRegisteredThemes()[0]);
     let meta = structuredClone(defaultMeta);
     const settings: DocumentSettings = { historyEnabled: true, historyIdleMinutes: 10 };
     return buildAiTools({
       markdown,
       documentId,
+      onImportAiImage,
       getMeta: () => meta,
       getTheme: () => theme,
       settings,
@@ -140,6 +145,66 @@ describe('AI assistant setting tools', () => {
       await deleteAsset('ai-test-doc', documentAsset);
       await deleteAsset('ai-other-doc', otherAsset);
       await deleteAsset('ai-test-doc', libraryAsset);
+    }
+  });
+
+  it('imports a conversation image with its description and returns a document reference', async () => {
+    const onImportAiImage = vi.fn().mockResolvedValue({ id: 'img-123', fileName: 'generated.png', description: '架构图', reference: '@images/img-123' });
+    const tool = createTools('', [], 'doc', onImportAiImage).find(item => item.definition.function.name === 'save_image')!;
+    expect(JSON.parse(await tool.handler({ imageId: ' image-id ', description: ' 架构图 ' }))).toEqual({ id: 'img-123', fileName: 'generated.png', description: '架构图', reference: '@images/img-123' });
+    expect(onImportAiImage).toHaveBeenCalledWith('image-id', '架构图');
+    await expect(tool.handler({ imageId: '', description: '架构图' })).rejects.toMatchObject({ kind: 'invalid_arguments' });
+    await expect(tool.handler({ imageId: 'image-id', description: ' ' })).rejects.toMatchObject({ kind: 'invalid_arguments' });
+    await expect(createTools('').find(item => item.definition.function.name === 'save_image')!.handler({ imageId: 'image-id', description: '架构图' })).rejects.toMatchObject({ kind: 'system_failure' });
+  });
+
+  it('stores conversation images in the document and updates descriptions without changing references', async () => {
+    const image = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' });
+    const signal = new AbortController().signal;
+    const asset = await saveConversationImage('ai-image-import', image, '生成的架构图', signal);
+    try {
+      expect(asset).toMatchObject({ description: '生成的架构图', mediaType: 'image/png', scope: 'document' });
+      expect([...asset.data]).toEqual([1, 2, 3]);
+      const updated = await saveConversationImage('ai-image-import', image, '更新后的说明', signal);
+      expect(updated.id).toBe(asset.id);
+      const tool = createTools('', [], 'ai-image-import').find(item => item.definition.function.name === 'get_image_library')!;
+      expect(JSON.parse(await tool.handler({ scope: 'document' })).assets).toContainEqual(expect.objectContaining({ id: asset.id, description: '更新后的说明', reference: `@images/${asset.id}` }));
+      await expect(saveConversationImage('ai-image-import', new Blob([], { type: 'image/png' }), '空图片', signal)).rejects.toThrow('对话图片为空');
+      const controller = new AbortController();
+      controller.abort();
+      await expect(saveConversationImage('ai-image-import', image, '说明', controller.signal)).rejects.toThrow();
+    } finally {
+      await deleteAsset('ai-image-import', asset);
+    }
+  });
+
+  it('imports generated and background-removed images through the AI tool into document assets', async () => {
+    const memory = createAiDocumentStorage(undefined, vi.fn());
+    await memory.images.saveImage('session', 'generated', new Blob(['generated'], { type: 'image/png' }));
+    await memory.images.saveImage('session', 'removed', new Blob(['removed'], { type: 'image/png' }));
+    await memory.images.saveImage('other-session', 'private', new Blob(['private'], { type: 'image/png' }));
+    const controller = new AbortController();
+    const importer = createAiImageImporter(
+      id => memory.images.loadImage('session', id),
+      async (image, description, signal) => {
+        const asset = await saveConversationImage('ai-pipeline-doc', image, description, signal);
+        return { id: asset.id, fileName: asset.fileName, description: asset.description, reference: `@images/${asset.id}` };
+      },
+      controller.signal,
+    );
+    const runtime = createTools('', [], 'ai-pipeline-doc', importer).find(item => item.definition.function.name === 'save_image')!;
+    const [tool] = adaptAiTools([runtime]);
+    try {
+      for (const [imageId, description] of [['generated', '生成图片'], ['removed', '抠图结果']]) {
+        const result = await tool.execute({ imageId, description }, controller.signal) as { id: string; reference: string; description: string };
+        expect(result).toMatchObject({ description, reference: `@images/${result.id}` });
+      }
+      const readTool = createTools('', [], 'ai-pipeline-doc').find(item => item.definition.function.name === 'get_image_library')!;
+      expect(JSON.parse(await readTool.handler({ scope: 'document' })).assets.map((item: { description: string }) => item.description).sort()).toEqual(['抠图结果', '生成图片'].sort());
+      await expect(tool.execute({ imageId: 'private', description: '不可访问' }, controller.signal)).rejects.toThrow('找不到该图片');
+    } finally {
+      const stored = JSON.parse(await createTools('', [], 'ai-pipeline-doc').find(item => item.definition.function.name === 'get_image_library')!.handler({ scope: 'document' })).assets;
+      for (const item of stored) await deleteAsset('ai-pipeline-doc', item);
     }
   });
 

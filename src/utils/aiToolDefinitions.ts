@@ -48,6 +48,7 @@ export type AiToolName =
   | 'get_document_config'
   | 'get_document_summary'
   | 'get_image_library'
+  | 'save_image'
   | 'manage_html_templates'
   | 'get_infographic_guide'
   | 'get_markdown_content'
@@ -66,6 +67,22 @@ export type AiToolName =
  * 避免每次 buildAiTools 都重建整套 schema；新增或调整字段只需改这里。
  */
 export const AI_TOOL_DEFINITIONS: Record<AiToolName, AiToolDefinition> = {
+  save_image: {
+    type: 'function',
+    function: {
+      name: 'save_image',
+      description: '将当前对话中的图片保存到文档图片资源，设置图片说明并返回可插入正文的 @images 引用。保存后如需插入正文，使用正文编辑工具。',
+      parameters: {
+        type: 'object',
+        properties: {
+          imageId: { type: 'string', minLength: 1, description: '当前对话图片 ID，来自生图、抠图或对话附件。' },
+          description: { type: 'string', minLength: 1, maxLength: 500, description: '图片内容说明，用于文档图片管理。' },
+        },
+        required: ['imageId', 'description'],
+        additionalProperties: false,
+      },
+    },
+  },
   manage_html_templates: {
     type: 'function',
     function: {

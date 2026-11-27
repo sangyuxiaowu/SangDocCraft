@@ -39,13 +39,13 @@ import { WelcomeDashboard } from './components/WelcomeDashboard';
 import { DOCUMENT_TEMPLATES, resolveDocumentTemplate, type DocumentTemplateItem } from './data/documentTemplates';
 import { DEFAULT_DOCUMENT_META } from './data/defaultDocumentMeta';
 import { formatApplicationTitle, resolveDocumentTitle } from './utils/applicationTitle';
-import { loadAiConfig, loadAiConfigWithSecrets, saveAiConfig } from './lib/aiConfig';
-import { AiConfig } from './types/ai';
-import { AiAssistantFloat } from './components/ai/AiAssistantFloat';
-import { AiSettingsModal } from './components/ai/AiSettingsModal';
+import { DocumentAssistant } from './components/ai/DocumentAssistant';
 import { AiToolContext } from './utils/aiAssistantService';
 import { useDocumentPersistence } from './hooks/useDocumentPersistence';
 import { useAiDiffReview } from './hooks/useAiDiffReview';
+import { AiAssistantBusyError, type AiDocumentData } from './utils/aiDocumentStorage';
+import { saveConversationImage } from './utils/assetStorage';
+import { getAssetReference } from './utils/assetUrlRegistry';
 
 function usePreviewSnapshot<T>(documentId: string, value: T): T {
   const [snapshot, setSnapshot] = useState({ documentId, value });
@@ -74,12 +74,33 @@ export default function App() {
   const [customThemes, setCustomThemes] = useState<DocumentTheme[]>(loadCustomThemes);
 
   // AI Assistant State
-  const [aiConfig, setAiConfig] = useState<AiConfig>(loadAiConfig);
   const [isAiFloatOpen, setIsAiFloatOpen] = useState(false);
-  const [isAiSettingsOpen, setIsAiSettingsOpen] = useState(false);
-
-  useEffect(() => {
-    void loadAiConfigWithSecrets().then(setAiConfig);
+  const [initialAiData, setInitialAiData] = useState<AiDocumentData>();
+  const [aiRevision, setAiRevision] = useState(0);
+  const [aiBusyState, setAiBusyState] = useState<{ documentId: string; busy: boolean }>();
+  const aiStorageRef = useRef<{ documentId: string; getData: () => Promise<AiDocumentData> } | null>(null);
+  const activeDocumentIdRef = useRef(documentId);
+  activeDocumentIdRef.current = documentId;
+  const handleAiChange = useCallback((changedDocumentId: string) => {
+    if (activeDocumentIdRef.current !== changedDocumentId) return;
+    setAiRevision(revision => revision + 1);
+    setIsDocumentDirty(true);
+  }, []);
+  const handleAiStorageReady = useCallback((storageDocumentId: string, getData: (() => Promise<AiDocumentData>) | null) => {
+    if (getData) aiStorageRef.current = { documentId: storageDocumentId, getData };
+    else if (aiStorageRef.current?.documentId === storageDocumentId) aiStorageRef.current = null;
+  }, []);
+  const handleAiBusyChange = useCallback((storageDocumentId: string, busy: boolean) => {
+    if (activeDocumentIdRef.current === storageDocumentId) setAiBusyState({ documentId: storageDocumentId, busy });
+  }, []);
+  const getAiDocumentData = useCallback(async (storageDocumentId: string) => {
+    const storage = aiStorageRef.current;
+    if (!storage || storage.documentId !== storageDocumentId) throw new Error('AI 对话尚未准备就绪，请稍后重试。');
+    try { return await storage.getData(); }
+    catch (error) {
+      if (error instanceof AiAssistantBusyError) throw error;
+      throw new Error('AI 助手尚未就绪，请检查对话状态后再保存文档。');
+    }
   }, []);
 
   // Welcome Dashboard State
@@ -251,7 +272,8 @@ export default function App() {
   const { saveStatus, saveError, lastSavedAt, handleSaveDocument, handleSaveAs, handleExportSdc, prepareCloseDocument } = useDocumentPersistence({
     hasActiveDocument, documentId, documentCreatedAt, documentPath, browserFile, documentSettings, isDocumentDirty,
     history, markdown, meta, theme, assets, setDocumentPath, setBrowserFile, setHistory,
-    setIsDocumentDirty, setRecentDocuments, refreshUnsavedDrafts,
+    setIsDocumentDirty, setRecentDocuments, refreshUnsavedDrafts, aiRevision, getAiDocumentData,
+    aiBusy: aiBusyState?.documentId !== documentId || aiBusyState.busy,
   });
 
   const refreshRecentDocs = () => {
@@ -272,6 +294,7 @@ export default function App() {
     }
     await clearDocumentChatSessions(opened.document.id);
     await Promise.all(opened.document.chatSessions.map(putChatSession));
+    setInitialAiData(opened.document.aiData);
     setDocumentId(opened.document.id);
     setDocumentCreatedAt(opened.document.createdAt);
     setDocumentPath(opened.path);
@@ -521,6 +544,7 @@ export default function App() {
       clearDocumentAssetUrls();
       hasActiveDocumentRef.current = false;
       setHasActiveDocument(false);
+      setInitialAiData(undefined);
       setDocumentId(crypto.randomUUID());
       setDocumentPath(undefined);
       setBrowserFile(undefined);
@@ -558,6 +582,7 @@ export default function App() {
       return;
     }
     const now = new Date().toISOString();
+    setInitialAiData(undefined);
     setDocumentId(nextId);
     setDocumentCreatedAt(now);
     setDocumentPath(undefined);
@@ -600,6 +625,7 @@ export default function App() {
     // 释放旧文档内存引用，加载目标草稿在 IndexedDB 中的图片资产
     clearDocumentAssetUrls();
 
+    setInitialAiData(draft.aiData);
     setDocumentId(draft.documentId);
     setDocumentCreatedAt(draft.createdAt);
     setDocumentPath(isTauriEnvironment() ? draft.path : undefined);
@@ -828,6 +854,19 @@ export default function App() {
   const aiToolContext: AiToolContext = {
     markdown,
     documentId,
+    onSaveDocumentImage: async (image, description, signal) => {
+      if (!hasActiveDocument || activeDocumentIdRef.current !== documentId) throw new Error('当前没有打开的文档。');
+      const asset = await saveConversationImage(documentId, image, description, signal);
+      if (activeDocumentIdRef.current === documentId) {
+        setIsDocumentDirty(true);
+        const loadedAssets = [...await listDocumentAssets(documentId), ...await listLibraryAssets()];
+        if (activeDocumentIdRef.current === documentId) {
+          registerAssetUrls(loadedAssets);
+          setAssets(loadedAssets);
+        }
+      }
+      return { id: asset.id, fileName: asset.fileName, description: asset.description, reference: getAssetReference(asset) };
+    },
     getMeta: () => metaRef.current,
     getTheme: () => themeRef.current,
     settings: documentSettings,
@@ -1147,31 +1186,17 @@ export default function App() {
       {isLoadingDocument && <DocumentLoadingScreen isDark={isDark} />}
       <ModalDialogContainer isDark={isDark} />
 
-      {/* Global Draggable & Expandable AI Assistant Float */}
-      <AiAssistantFloat
-        isOpen={isAiFloatOpen}
-        onClose={() => setIsAiFloatOpen(false)}
-        config={aiConfig}
-        onConfigChange={(newCfg) => {
-          setAiConfig(newCfg);
-          void saveAiConfig(newCfg);
-        }}
-        onOpenSettings={() => setIsAiSettingsOpen(true)}
+      <DocumentAssistant
+        key={documentId}
+        open={isAiFloatOpen}
+        onOpenChange={setIsAiFloatOpen}
         toolContext={aiToolContext}
         documentId={documentId}
         isDark={isDark}
-      />
-
-      {/* AI Endpoints and Models Settings Modal */}
-      <AiSettingsModal
-        isOpen={isAiSettingsOpen}
-        onClose={() => setIsAiSettingsOpen(false)}
-        config={aiConfig}
-        onConfigChange={(newCfg) => {
-          setAiConfig(newCfg);
-          void saveAiConfig(newCfg);
-        }}
-        isDark={isDark}
+        initialData={initialAiData}
+        onChange={handleAiChange}
+        onStorageReady={handleAiStorageReady}
+        onBusyChange={handleAiBusyChange}
       />
 
     </div>

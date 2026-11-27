@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
 
-import { act, type ComponentProps } from 'react';
+import { act, useEffect, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DOCUMENT_TEMPLATES } from './data/documentTemplates';
 import { createDiffHunks } from './utils/diffUtils';
 import type { DocumentAsset, DocumentTheme, SangDocument } from './types';
-import type { AiToolContext } from './utils/aiAssistantService';
 import App from './App';
 import { DEFAULT_DOCUMENT_META } from './data/defaultDocumentMeta';
 import { getRegisteredThemes } from './themes/themeRegistry';
@@ -15,8 +14,9 @@ import type { HeaderBar } from './components/HeaderBar';
 import type { ImageManager } from './components/ImageManager';
 import type { DocumentFileHandle } from './utils/browserDocumentStore';
 import { CURRENT_DRAFT_FORMAT_VERSION } from './utils/draftStore';
+import { AiAssistantBusyError } from './utils/aiDocumentStorage';
 
-const { saveDraft, getDraft, saveSangDocument, openSangDocument, pickBrowserDocumentFile, supportsBrowserFilePicker, readBrowserDocument, writeBrowserDocument, ensureFilePermission, rememberBrowserFile, getBrowserFile, takeDocumentTransfer, getDocumentWindowRequest, openDocumentWindow, sendDocumentToWindow, listChatSessions, listLibraryAssets, isTauriEnvironment, confirm, alert } = vi.hoisted(() => ({
+const { saveDraft, getDraft, saveSangDocument, openSangDocument, pickBrowserDocumentFile, supportsBrowserFilePicker, readBrowserDocument, writeBrowserDocument, ensureFilePermission, rememberBrowserFile, getBrowserFile, takeDocumentTransfer, getDocumentWindowRequest, openDocumentWindow, sendDocumentToWindow, listChatSessions, listDocumentAssets, listLibraryAssets, saveConversationImage, isTauriEnvironment, confirm, alert, beforeAiDataLoad } = vi.hoisted(() => ({
   saveDraft: vi.fn(),
   getDraft: vi.fn<typeof import('./utils/draftStore').getDraft>(),
   saveSangDocument: vi.fn(),
@@ -33,10 +33,13 @@ const { saveDraft, getDraft, saveSangDocument, openSangDocument, pickBrowserDocu
   openDocumentWindow: vi.fn(),
   sendDocumentToWindow: vi.fn(),
   listChatSessions: vi.fn(),
+  listDocumentAssets: vi.fn(),
   listLibraryAssets: vi.fn(),
+  saveConversationImage: vi.fn(),
   isTauriEnvironment: vi.fn(() => false),
   confirm: vi.fn(async () => false),
   alert: vi.fn(async () => {}),
+  beforeAiDataLoad: vi.fn(async () => {}),
 }));
 
 vi.mock('./utils/draftStore', async (importOriginal) => ({
@@ -70,19 +73,16 @@ vi.mock('./utils/tauriHelper', async (importOriginal) => ({
   isTauriEnvironment,
   updateTauriWindowTitle: async () => {},
 }));
-vi.mock('./lib/aiConfig', () => ({
-  loadAiConfig: () => ({ endpoints: [], activeSelection: {} }),
-  loadAiConfigWithSecrets: async () => ({ endpoints: [], activeSelection: {} }),
-}));
 vi.mock('./utils/imageRepository', () => ({
   clearDocumentChatSessions: async () => {},
-  listDocumentAssets: async () => [],
+  listDocumentAssets,
   listLibraryAssets,
   listChatSessions,
   putChatSession: async () => {},
   putDocumentAsset: async () => {},
   putLibraryAsset: async () => {},
 }));
+vi.mock('./utils/assetStorage', () => ({ saveConversationImage }));
 vi.mock('./components/HeaderBar', () => ({
   HeaderBar: ({ onSaveDocument, onSaveAs, onOpenWelcome, saveError }: ComponentProps<typeof HeaderBar>) => (
     <><button onClick={onSaveDocument}>保存</button><button onClick={onSaveAs}>另存为</button><button onClick={onOpenWelcome}>返回欢迎页</button><span data-testid="save-error">{saveError}</span></>
@@ -130,15 +130,19 @@ vi.mock('./components/WelcomeDashboard', () => ({
     </>
   ),
 }));
-vi.mock('./components/ai/AiAssistantFloat', () => ({
-  AiAssistantFloat: ({ toolContext }: { toolContext: AiToolContext }) => (
-    <button onClick={() => { void toolContext.onStartDiffReview({
+vi.mock('./components/ai/DocumentAssistant', () => ({
+  DocumentAssistant: ({ toolContext, documentId, initialData, onChange, onStorageReady, onBusyChange }: ComponentProps<typeof import('./components/ai/DocumentAssistant').DocumentAssistant>) => {
+    useEffect(() => {
+      onStorageReady(documentId, async () => { await beforeAiDataLoad(); return initialData ?? { snapshot: null, images: [] }; });
+      onBusyChange(documentId, false);
+      return () => onStorageReady(documentId, null);
+    }, [documentId, initialData, onStorageReady, onBusyChange]);
+    return <><button onClick={() => onChange(documentId)}>AI 变更</button><button onClick={() => onBusyChange(documentId, true)}>AI 开始</button><button onClick={() => onBusyChange(documentId, false)}>AI 完成</button><button onClick={() => { void toolContext.onSaveDocumentImage?.(new Blob(['image'], { type: 'image/png' }), 'AI 图片说明', new AbortController().signal); }}>保存 AI 图片</button><button onClick={() => { void toolContext.onStartDiffReview({
       id: 'review', originalText: 'first', modifiedText: 'second',
       hunks: createDiffHunks('first', 'second'), createdAt: new Date().toISOString(),
-    }); }}>开始审查</button>
-  ),
+    }); }}>开始审查</button></>;
+  },
 }));
-vi.mock('./components/ai/AiSettingsModal', () => ({ AiSettingsModal: () => null }));
 vi.mock('./components/ModalDialogContainer', () => ({ ModalDialogContainer: () => null }));
 vi.mock('./components/DocumentHistoryModal', () => ({ DocumentHistoryModal: () => null }));
 vi.mock('./components/ImageManager', () => ({ ImageManager: ({ onAssetsChanged }: ComponentProps<typeof ImageManager>) => (
@@ -168,9 +172,12 @@ describe('document saving', () => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     vi.useFakeTimers();
     confirm.mockReset().mockResolvedValue(false);
+    beforeAiDataLoad.mockReset().mockResolvedValue(undefined);
     isTauriEnvironment.mockReturnValue(false);
     listChatSessions.mockResolvedValue([]);
+    listDocumentAssets.mockReset().mockResolvedValue([]);
     listLibraryAssets.mockResolvedValue([]);
+    saveConversationImage.mockReset();
     readBrowserDocument.mockReset();
     openSangDocument.mockReset().mockResolvedValue(undefined);
     pickBrowserDocumentFile.mockReset().mockResolvedValue(undefined);
@@ -216,6 +223,33 @@ describe('document saving', () => {
     expect(container.querySelector('output')?.textContent).toBe('saved');
   });
 
+  it('defers auto-save while AI runs and retries when it finishes', async () => {
+    await act(async () => { root.render(<App />); });
+    await act(async () => { click('新建'); });
+    await act(async () => { click('AI 开始'); click('AI 变更'); click('第一次编辑'); });
+    await act(async () => { vi.advanceTimersByTime(6000); });
+    expect(saveDraft).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-testid="save-error"]')?.textContent).toBe('');
+    expect(container.querySelector('output')?.textContent).toBe('unsaved');
+    await act(async () => { click('AI 完成'); });
+    await act(async () => { vi.advanceTimersByTime(1500); });
+    expect(saveDraft).toHaveBeenCalledWith(expect.objectContaining({ markdown: 'first' }));
+    await act(async () => { pendingSaves[0](); });
+    expect(container.querySelector('output')?.textContent).toBe('saved');
+  });
+
+  it('retries an auto-save that encounters an AI busy race', async () => {
+    beforeAiDataLoad.mockRejectedValueOnce(new AiAssistantBusyError());
+    await act(async () => { root.render(<App />); });
+    await act(async () => { click('新建'); });
+    await act(async () => { click('第一次编辑'); });
+    await act(async () => { vi.advanceTimersByTime(1500); });
+    expect(saveDraft).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-testid="save-error"]')?.textContent).toBe('');
+    await act(async () => { vi.advanceTimersByTime(1500); });
+    expect(saveDraft).toHaveBeenCalledWith(expect.objectContaining({ markdown: 'first' }));
+  });
+
   it('coalesces rapid edits and renders the latest preview after typing stops', async () => {
     await act(async () => { root.render(<App />); });
     await act(async () => { click('新建'); });
@@ -258,6 +292,28 @@ describe('document saving', () => {
         markdown: document.markdown, assets: [compressedAsset],
       }), 'image-document.sdc');
       expect(container.querySelector('output')?.textContent).toBe('saved');
+    } finally {
+      createObjectURL.mockRestore();
+    }
+  });
+
+  it('marks an AI image as a document edit and includes it in automatic saves', async () => {
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:http://localhost/ai-image');
+    try {
+      isTauriEnvironment.mockReturnValue(true);
+      openSangDocument.mockResolvedValue({ document: pickedDocument, path: 'image-document.sdc' });
+      const asset: DocumentAsset = {
+        id: 'img-ai-image', scope: 'document', fileName: 'ai-image.png', description: 'AI 图片说明',
+        mediaType: 'image/png', byteLength: 1, sha256: 'hash', data: new Uint8Array([1]),
+      };
+      saveConversationImage.mockImplementation(async () => { listDocumentAssets.mockResolvedValue([asset]); return asset; });
+      await act(async () => { root.render(<App />); });
+      await act(async () => { click('打开 .sdc 文档'); });
+      await act(async () => { click('保存 AI 图片'); });
+      expect(saveConversationImage).toHaveBeenCalledWith('picked-document', expect.any(Blob), 'AI 图片说明', expect.any(AbortSignal));
+      expect(container.querySelector('output')?.textContent).toBe('unsaved');
+      await act(async () => { vi.advanceTimersByTime(1500); });
+      expect(saveSangDocument).toHaveBeenCalledWith(expect.objectContaining({ assets: [asset] }), 'image-document.sdc');
     } finally {
       createObjectURL.mockRestore();
     }
@@ -657,6 +713,37 @@ describe('document saving', () => {
     expect(saveSangDocument).toHaveBeenCalledTimes(2);
     expect(saveSangDocument.mock.calls[1][1]).toBe('document.sdc');
     expect(saveSangDocument.mock.calls[1][0].markdown).toBe('second');
+  });
+
+  it('restores AI conversations from an opened document and writes them back', async () => {
+    isTauriEnvironment.mockReturnValue(true);
+    const aiData = {
+      snapshot: { activeSessionId: 'session-one', sessions: [{ id: 'session-one', title: '对话', updatedAt: 1, entries: [{ id: 'entry-one', role: 'user' as const, content: '你好' }], requests: [] }] },
+      images: [{ sessionId: 'session-one', imageId: 'image-one', type: 'image/png', data: new Uint8Array([1, 2, 3]) }],
+    };
+    openSangDocument.mockResolvedValue({ document: { ...pickedDocument, aiData }, path: 'ai.sdc' });
+    await act(async () => { root.render(<App />); });
+    await act(async () => { click('打开 .sdc 文档'); });
+    await act(async () => { click('第一次编辑'); });
+    await act(async () => { click('保存'); });
+    expect(saveSangDocument).toHaveBeenLastCalledWith(expect.objectContaining({ aiData }), 'ai.sdc');
+  });
+
+  it('restores AI conversations from a draft and caches changes', async () => {
+    const aiData = {
+      snapshot: { activeSessionId: 'session-one', sessions: [{ id: 'session-one', title: '对话', updatedAt: 1, entries: [{ id: 'entry-one', role: 'user' as const, content: '你好' }], requests: [] }] },
+      images: [],
+    };
+    getDraft.mockResolvedValue({
+      formatVersion: CURRENT_DRAFT_FORMAT_VERSION, documentId: 'draft', createdAt: '', updatedAt: '',
+      markdown: pickedDocument.markdown, meta: pickedDocument.meta, theme: pickedDocument.theme,
+      settings: pickedDocument.settings, history: [], aiData,
+    });
+    await act(async () => { root.render(<App />); });
+    await act(async () => { click('恢复草稿'); });
+    await act(async () => { click('AI 变更'); });
+    await act(async () => { vi.advanceTimersByTime(1500); });
+    expect(saveDraft).toHaveBeenLastCalledWith(expect.objectContaining({ documentId: 'draft', aiData }));
   });
 
   it('writes desktop auto-save before a newer manual save even when the first build is slow', async () => {

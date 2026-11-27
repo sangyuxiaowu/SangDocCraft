@@ -19,9 +19,13 @@ settings.json      文档级设置
 history.json       可选编辑历史，保存正文、文档元数据与主题快照
 chats.json         可选 AI 对话记录
 images/            按内容哈希 ID 存放的图片二进制
+ai/chats.json      SangAIKit 会话快照与对话图片索引
+ai/images/         按会话和图片 ID 存放的对话图片二进制
 ```
 
-图片 ID 由 SHA-256 摘要生成。同一内容只保存一份二进制；描述和文件名不参与去重。
+图片 ID 通常由 SHA-256 摘要生成。相同作用域和 ID 的记录只保留一份；不同图片引用即使内容相同也会保留各自的元数据。同一 ID 和类型使用同一份二进制，内容冲突时拒绝打包。
+
+新版 AI 对话和附件随文档保存，恢复草稿可缓存在本机 IndexedDB。模型配置与加密密钥由 SangAIKit 单独管理，不写入文档；旧版 `chats.json` 不转换为新版会话。
 
 ## Mermaid 图表
 

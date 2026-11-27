@@ -9,6 +9,7 @@ import type {
   SangDocument,
 } from '../types';
 import type { DocumentChatSession } from '../types/ai';
+import type { AiDocumentData } from './aiDocumentStorage';
 import { CURRENT_DOCUMENT_FORMAT_VERSION, migrateDocumentData } from './documentMigrations';
 
 export const SANG_DOCUMENT_EXTENSION = 'sdc';
@@ -26,6 +27,15 @@ interface DocumentManifest {
 
 interface ImageIndex {
   images: DocumentAssetMetadata[];
+}
+
+type AiImageMetadata = Omit<AiDocumentData['images'][number], 'data'>;
+
+function aiImagePath(image: AiImageMetadata): string {
+  if (!/^[a-z0-9_-]+$/i.test(image.sessionId) || !/^[a-z0-9_-]+$/i.test(image.imageId)) {
+    throw new Error('无效的 AI 对话图片 ID');
+  }
+  return `ai/images/${image.sessionId}/${image.imageId}`;
 }
 
 function parseJson<T>(files: Record<string, Uint8Array>, path: string): T {
@@ -92,12 +102,13 @@ export function packSangDocument(document: SangDocument): Uint8Array {
     createdAt: document.createdAt,
     modifiedAt: document.modifiedAt,
   };
-  const assetsByHash = new Map<string, DocumentAsset>();
+  const assetsByReference = new Map<string, DocumentAsset>();
   for (const asset of document.assets) {
     assertAssetId(asset.id);
-    if (!assetsByHash.has(asset.sha256)) assetsByHash.set(asset.sha256, asset);
+    const reference = `${asset.scope}:${asset.id}`;
+    if (!assetsByReference.has(reference)) assetsByReference.set(reference, asset);
   }
-  const assets = [...assetsByHash.values()];
+  const assets = [...assetsByReference.values()];
   const files: Record<string, Uint8Array> = {
     'manifest.json': strToU8(JSON.stringify(manifest, null, 2)),
     'document.md': strToU8(document.markdown),
@@ -108,7 +119,18 @@ export function packSangDocument(document: SangDocument): Uint8Array {
     'history.json': strToU8(JSON.stringify(document.history, null, 2)),
     'chats.json': strToU8(JSON.stringify(document.chatSessions, null, 2)),
   };
-  for (const asset of assets) files[assetPath(asset)] = asset.data;
+  const hashesByPath = new Map<string, string>();
+  for (const asset of assets) {
+    const path = assetPath(asset);
+    if (hashesByPath.has(path) && hashesByPath.get(path) !== asset.sha256) throw new Error(`图片路径冲突：${asset.id}`);
+    hashesByPath.set(path, asset.sha256);
+    files[path] = asset.data;
+  }
+  if (document.aiData) {
+    const images = document.aiData.images.map(({ data: _, ...metadata }) => metadata);
+    files['ai/chats.json'] = strToU8(JSON.stringify({ snapshot: document.aiData.snapshot, images }));
+    for (const image of document.aiData.images) files[aiImagePath(image)] = image.data;
+  }
   return zipSync(files, { level: 6 });
 }
 
@@ -139,6 +161,22 @@ export async function unpackSangDocument(data: Uint8Array): Promise<SangDocument
     theme: parseJson<DocumentTheme>(files, 'theme.json'),
     history: files['history.json'] ? parseJson<DocumentHistoryEntry[]>(files, 'history.json') : [],
   });
+  let aiData: AiDocumentData | undefined;
+  if (files['ai/chats.json']) {
+    const stored = parseJson<{ snapshot: AiDocumentData['snapshot']; images: AiImageMetadata[] }>(files, 'ai/chats.json');
+    if (!Array.isArray(stored.images) || (stored.snapshot !== null && (!stored.snapshot || !Array.isArray(stored.snapshot.sessions) || typeof stored.snapshot.activeSessionId !== 'string'))) {
+      throw new Error('文档包中的 AI 对话数据无效');
+    }
+    const seen = new Set<string>();
+    const images = stored.images.map(image => {
+      if (!image || typeof image.sessionId !== 'string' || typeof image.imageId !== 'string' || !['image/png', 'image/jpeg', 'image/webp'].includes(image.type)) throw new Error('文档包中的 AI 对话图片无效');
+      const path = aiImagePath(image);
+      if (seen.has(path) || !files[path]) throw new Error('文档包中的 AI 对话图片缺失或重复');
+      seen.add(path);
+      return { ...image, data: files[path] };
+    });
+    aiData = { snapshot: stored.snapshot, images };
+  }
   return {
     id: manifest.documentId,
     title: manifest.title,
@@ -150,6 +188,7 @@ export async function unpackSangDocument(data: Uint8Array): Promise<SangDocument
     settings: parseJson<DocumentSettings>(files, 'settings.json'),
     history: migrated.history,
     chatSessions: files['chats.json'] ? parseJson<DocumentChatSession[]>(files, 'chats.json') : [],
+    ...(aiData ? { aiData } : {}),
     assets,
   };
 }

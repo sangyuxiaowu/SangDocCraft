@@ -79,6 +79,38 @@ describe('SangDocCraft document package', () => {
     }).slice(0, 10))).rejects.toThrow('有效的 .sdc 文件');
   });
 
+  it('round-trips AI sessions and their image bytes', async () => {
+    const document: SangDocument = {
+      id: 'doc-ai', title: 'AI', createdAt: '', modifiedAt: '', markdown: '', meta,
+      theme: getRegisteredThemes()[0], settings: { historyEnabled: false, historyIdleMinutes: 10 },
+      history: [], chatSessions: [], assets: [],
+      aiData: {
+        snapshot: { activeSessionId: 'session-one', sessions: [{ id: 'session-one', title: '对话', updatedAt: 1, entries: [], requests: [], responseItems: [{ role: 'user', content: 'hello' }] }] },
+        images: [{ sessionId: 'session-one', imageId: 'image-one', type: 'image/png', data: new Uint8Array([1, 2, 3]) }],
+      },
+    };
+    const files = unzipSync(packSangDocument(document));
+    expect(files['ai/images/session-one/image-one']).toEqual(new Uint8Array([1, 2, 3]));
+    expect((await unpackSangDocument(zipSync(files))).aiData).toEqual(document.aiData);
+    delete files['ai/images/session-one/image-one'];
+    await expect(unpackSangDocument(zipSync(files))).rejects.toThrow('AI 对话图片缺失');
+  });
+
+  it('preserves distinct image references even when their bytes are identical', async () => {
+    const asset = await createDocumentAsset(new Uint8Array([4, 5, 6]), { fileName: 'image.png', description: '文档图片', mediaType: 'image/png' });
+    const document: SangDocument = {
+      id: 'doc-images', title: '图片', createdAt: '', modifiedAt: '',
+      markdown: `![文档](@images/${asset.id}) ![素材](@library/${asset.id}) ![副本](@images/img-different)`,
+      meta, theme: getRegisteredThemes()[0], settings: { historyEnabled: false, historyIdleMinutes: 10 },
+      history: [], chatSessions: [], assets: [asset, { ...asset, scope: 'library', description: '素材库图片' }, { ...asset, id: 'img-different', description: '另一张图片' }],
+    };
+    const restored = await unpackSangDocument(packSangDocument(document));
+    expect(restored.assets.map(item => [item.scope, item.id, item.description])).toEqual([
+      ['document', asset.id, '文档图片'], ['library', asset.id, '素材库图片'], ['document', 'img-different', '另一张图片'],
+    ]);
+    expect(() => packSangDocument({ ...document, assets: [asset, { ...asset, scope: 'library', sha256: 'different' }] })).toThrow('图片路径冲突');
+  });
+
   it('opens legacy themes without a cover configuration', async () => {
     const document: SangDocument = {
       id: 'doc-legacy',
