@@ -10,6 +10,7 @@ import { JsonThemeModal } from './components/JsonThemeModal';
 import { AboutModal } from './components/AboutModal';
 import { PrintPdfModal } from './components/PrintPdfModal';
 import { ModalDialogContainer } from './components/ModalDialogContainer';
+import { PwaUpdatePrompt } from './components/PwaUpdatePrompt';
 import { DocumentLoadingScreen } from './components/DocumentLoadingScreen';
 import { modal } from './utils/modalDialog';
 import { DocumentAsset, DocumentHistoryEntry, DocumentMeta, DocumentTheme, ThemeMode, ViewMode } from './types';
@@ -1182,6 +1183,7 @@ export default function App() {
       {/* Modal Dialog System (replaces native alert and confirm) */}
       {isLoadingDocument && <DocumentLoadingScreen isDark={isDark} />}
       <ModalDialogContainer isDark={isDark} />
+      <PwaUpdatePrompt isDark={isDark} />
 
       <DocumentAssistant
         key={documentId}

@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { registerPwaUpdates } from './pwaUpdates';
+import {
+  PWA_UPDATE_AVAILABLE_EVENT,
+  registerPwaUpdates,
+  requestPwaUpdate,
+} from './pwaUpdates';
 
 function setup(controlled = true) {
   vi.useFakeTimers();
@@ -62,21 +66,27 @@ describe('PWA updates', () => {
     expect(registration.update).toHaveBeenCalledTimes(4);
   });
 
-  it('activates a waiting update only after confirmation and reloads once', async () => {
+  it('activates a waiting update only after the user requests it and reloads once', async () => {
     const { waiting, registration, serviceWorker, windowMock } = setup();
+    const updateListener = vi.fn();
+    windowMock.addEventListener(PWA_UPDATE_AVAILABLE_EVENT, updateListener);
     registration.waiting = waiting;
     await registerPwaUpdates('/');
+    expect(updateListener).toHaveBeenCalledOnce();
+    expect(waiting.postMessage).not.toHaveBeenCalled();
+
+    requestPwaUpdate(waiting);
     expect(waiting.postMessage).toHaveBeenCalledWith({ type: 'SKIP_WAITING' });
     expect(windowMock.location.reload).not.toHaveBeenCalled();
     serviceWorker.dispatchEvent(new Event('controllerchange'));
     serviceWorker.dispatchEvent(new Event('controllerchange'));
     expect(windowMock.location.reload).toHaveBeenCalledOnce();
-    expect(windowMock.confirm).toHaveBeenCalledOnce();
   });
 
-  it('detects a newly installed update and respects a declined refresh', async () => {
+  it('detects a newly installed update and waits until the user requests activation', async () => {
     const { waiting, registration, windowMock } = setup();
-    windowMock.confirm.mockReturnValue(false);
+    const updateListener = vi.fn();
+    windowMock.addEventListener(PWA_UPDATE_AVAILABLE_EVENT, updateListener);
     await registerPwaUpdates('/');
     const installing = Object.assign(new EventTarget(), { state: 'installing' });
     registration.installing = installing;
@@ -85,7 +95,7 @@ describe('PWA updates', () => {
     installing.state = 'installed';
     installing.dispatchEvent(new Event('statechange'));
     installing.dispatchEvent(new Event('statechange'));
-    expect(windowMock.confirm).toHaveBeenCalledOnce();
+    expect(updateListener).toHaveBeenCalledOnce();
     expect(waiting.postMessage).not.toHaveBeenCalled();
     expect(windowMock.location.reload).not.toHaveBeenCalled();
   });

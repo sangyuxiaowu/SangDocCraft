@@ -1,5 +1,15 @@
 const UPDATE_INTERVAL_MS = 60 * 60 * 1000;
-const UPDATE_MESSAGE = '发现应用新版本。请确认文档已保存，是否立即更新并刷新？';
+export const PWA_UPDATE_AVAILABLE_EVENT = 'pwa-update-available';
+
+export interface PwaUpdateAvailableEvent extends CustomEvent {
+  detail: { worker: ServiceWorker };
+}
+
+let activateRequestedWorker: ((worker: ServiceWorker) => void) | null = null;
+
+export function requestPwaUpdate(worker: ServiceWorker): void {
+  activateRequestedWorker?.(worker);
+}
 
 export async function registerPwaUpdates(baseUrl: string): Promise<void> {
   if (!('serviceWorker' in navigator)) return;
@@ -17,11 +27,16 @@ export async function registerPwaUpdates(baseUrl: string): Promise<void> {
         return;
       }
       if (reloaded) return;
-      if (reloadRequested || window.confirm(UPDATE_MESSAGE)) {
+      if (reloadRequested) {
         reloaded = true;
         window.location.reload();
       }
     });
+
+    activateRequestedWorker = (worker: ServiceWorker) => {
+      reloadRequested = true;
+      worker.postMessage({ type: 'SKIP_WAITING' });
+    };
 
     const registration = await serviceWorker.register(`${baseUrl}sw.js`, {
       scope: baseUrl,
@@ -32,10 +47,9 @@ export async function registerPwaUpdates(baseUrl: string): Promise<void> {
       const waiting = registration.waiting;
       if (!waiting || !serviceWorker.controller || promptedWorker === waiting) return;
       promptedWorker = waiting;
-      if (window.confirm(UPDATE_MESSAGE)) {
-        reloadRequested = true;
-        waiting.postMessage({ type: 'SKIP_WAITING' });
-      }
+      window.dispatchEvent(new CustomEvent(PWA_UPDATE_AVAILABLE_EVENT, {
+        detail: { worker: waiting },
+      }));
     };
 
     const watchInstalling = () => {
