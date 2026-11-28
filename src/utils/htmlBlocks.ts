@@ -28,9 +28,10 @@ function safeDeclarations(node: CssNode): string {
     enter(declaration: Declaration) {
       const property = declaration.property.toLowerCase();
       const value = generate(declaration.value);
-      // 这里允许 position 相关的属性通过安全检查，方便样式调整，和伪元素的使用
+      // 允许 position 用于模板装饰与伪元素，但 fixed 会脱离分页文档流、在每页重复，必须剔除。
       if (/^(?:-(?:webkit|moz|ms|o)-)?(?:animation|transition)(?:-|$)/.test(property)
-        || /^(?:behavior|-moz-binding|z-index)$/.test(property)) return;
+        || /^(?:behavior|-moz-binding|z-index)$/.test(property)
+        || property === 'position' && /fixed/i.test(value)) return;
       let unsafe = false;
       walk(declaration.value, (part) => {
         if (part.type === 'Url' || part.type === 'Raw'
