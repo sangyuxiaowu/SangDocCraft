@@ -1,5 +1,6 @@
 import React from 'react';
 import type { CoverRenderContext, CoverTemplatePlugin } from '../contracts';
+import { escapeCoverContext, escapeCoverItems } from '../coverEscape';
 import { renderStandardDocx } from './standardDocx';
 
 function renderThumbnail(): React.ReactNode {
@@ -26,7 +27,10 @@ function renderPreview({ meta, cover, style, coverListItems }: CoverRenderContex
   </div>;
 }
 
-function renderHtml({ meta, cover, coverListItems }: CoverRenderContext): string {
+function renderHtml(rawContext: CoverRenderContext): string {
+  const context = escapeCoverContext(rawContext);
+  const { meta, cover } = context;
+  const coverListItems = escapeCoverItems(context.coverListItems);
   const hasTop = Boolean(meta.organization || cover.logoUrl);
   const hasTitle = Boolean(meta.number || meta.title || meta.subtitle);
   const hasMeta = Boolean(coverListItems?.length);

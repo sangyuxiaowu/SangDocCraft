@@ -132,7 +132,9 @@ function migrateV1ToV2(document: VersionedDocumentData): MigratedDocumentData {
   return {
     meta: normalizeDocumentMeta(document.meta ?? extractEmbeddedMeta(document.theme)),
     theme: migrateThemeData(1, document.theme),
-    history: document.history.map((entry) => migrateHistoryEntry(entry, 1)),
+    history: Array.isArray(document.history)
+      ? document.history.map((entry) => migrateHistoryEntry(entry, 1))
+      : [],
   };
 }
 
@@ -151,6 +153,8 @@ export function migrateDocumentData(fromVersion: number, document: VersionedDocu
   return {
     meta: normalizeDocumentMeta(migrated.meta ?? extractEmbeddedMeta(migrated.theme)),
     theme: migrateThemeData(CURRENT_THEME_FORMAT_VERSION, migrated.theme),
-    history: migrated.history.map((entry) => migrateHistoryEntry(entry, CURRENT_THEME_FORMAT_VERSION)),
+    history: Array.isArray(migrated.history)
+      ? migrated.history.map((entry) => migrateHistoryEntry(entry, CURRENT_THEME_FORMAT_VERSION))
+      : [],
   };
 }

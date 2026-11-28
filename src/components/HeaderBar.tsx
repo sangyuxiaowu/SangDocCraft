@@ -246,7 +246,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 
                   <button
                     onClick={() => {
-                      onOpenWordDocument();
+                      onOpenWordDocument?.();
                       setActiveDropdown(null);
                     }}
                     className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-medium flex items-center gap-2.5 transition ${

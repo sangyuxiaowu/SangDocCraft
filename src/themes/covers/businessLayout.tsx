@@ -2,6 +2,7 @@ import React from 'react';
 import { AlignmentType, BorderStyle, Paragraph, Table, TableCell, TableRow, TextDirection, TextRun, WidthType } from 'docx';
 import type { CoverDocxRenderContext, CoverRenderContext } from '../contracts';
 import { CoverMetadata, coverMetadataDocx, coverMetadataHtml } from '../coverMetadata';
+import { escapeCoverContext } from '../coverEscape';
 
 export function renderThumbnail(briefing = false, verticalTitle = false): React.ReactNode {
   return <div className="h-full flex flex-col p-0.5">
@@ -43,7 +44,8 @@ export function renderPreview(context: CoverRenderContext, briefing = false, ver
   </div>;
 }
 
-export function renderHtml(context: CoverRenderContext, briefing = false, verticalTitle = false): string {
+export function renderHtml(rawContext: CoverRenderContext, briefing = false, verticalTitle = false): string {
+  const context = escapeCoverContext(rawContext);
   const { meta, cover, style } = context;
   const hasTop = Boolean(cover.logoUrl || meta.number);
   const hasTitle = Boolean(meta.title || (!verticalTitle && meta.subtitle));

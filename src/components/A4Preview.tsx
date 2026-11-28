@@ -536,8 +536,9 @@ export const A4Preview: React.FC<A4PreviewProps> = React.memo(function A4Preview
         fontFamily: fontStack,
         coverPageCount: hasStandaloneCover ? 1 : 0,
         contentPageCount: rawContentPages.length,
+        pageMargins,
       })
-    : [], [toc, hasToc, tocHeadings, style, header.show, footer.show, fontStack, hasStandaloneCover, rawContentPages.length, fontEpoch]);
+    : [], [toc, hasToc, tocHeadings, style, header.show, footer.show, fontStack, hasStandaloneCover, rawContentPages.length, fontEpoch, pageMargins]);
   const tocPageCount = tocChunks.length;
   const firstContentPageNum = (hasStandaloneCover ? 1 : 0) + (hasToc ? tocPageCount : 0) + 1;
 

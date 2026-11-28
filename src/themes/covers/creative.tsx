@@ -2,6 +2,7 @@ import React from 'react';
 import type { CoverRenderContext, CoverTemplatePlugin } from '../contracts';
 import type { CoverListItem } from '../../types';
 import { splitLeadingEmoji } from '../../utils/coverEmoji';
+import { escapeCoverContext, escapeCoverItems } from '../coverEscape';
 import { renderStandardDocx } from './standardDocx';
 
 function renderThumbnail(): React.ReactNode {
@@ -43,7 +44,10 @@ function creativeCardHtml(item: CoverListItem): string {
   return `<div class="creative-card">${emoji ? `<span class="emoji">${emoji}</span>` : ''}<div style="overflow:hidden;width:100%;"><div class="label">${label}</div><div class="value">${item.value}</div></div></div>`;
 }
 
-function renderHtml({ meta, cover, style, coverListItems }: CoverRenderContext): string {
+function renderHtml(rawContext: CoverRenderContext): string {
+  const context = escapeCoverContext(rawContext);
+  const { meta, cover, style } = context;
+  const coverListItems = escapeCoverItems(context.coverListItems);
   const hasBanner = Boolean(meta.organization || cover.logoUrl || meta.number || meta.title || meta.subtitle);
   const hasMeta = Boolean(coverListItems?.length);
 

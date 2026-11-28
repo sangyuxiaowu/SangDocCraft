@@ -994,6 +994,8 @@ export interface TocPaginationOptions {
   fontFamily?: string;
   coverPageCount?: number;
   contentPageCount?: number;
+  /** 页面上下边距（mm），缺省按 20mm 计算，需与正文分页保持同一口径 */
+  pageMargins?: { top?: number; right?: number; bottom?: number; left?: number };
 }
 
 /** 依据正文起始页码为标题项回填页码 */
@@ -1105,7 +1107,11 @@ export function paginateTocItemsByDom<T extends TocRenderableItem>(items: T[], o
   const footerHeight = options.footerShow ? 42 : 0;
   const renderingTolerance = 8;
   // 目录页正文区高度：A4 高 - 上下页边距 - 页眉页脚 - 容器 py-4(上下各 16px)
-  const availableHeight = 1122.5 - 151.2 - headerHeight - footerHeight - renderingTolerance - 32;
+  // 边距必须跟随主题设置，否则自定义页边距时长目录会溢出裁切。
+  const marginTop = options.pageMargins?.top ?? 20;
+  const marginBottom = options.pageMargins?.bottom ?? 20;
+  const verticalMarginPx = (marginTop + marginBottom) * 96 / 25.4;
+  const availableHeight = 1122.5 - verticalMarginPx - headerHeight - footerHeight - renderingTolerance - 32;
 
   const measurerStyles = document.createElement('style');
   measurerStyles.textContent = getTocTitleCss('.toc-pagination-measurer .doc-toc-title', toc, style);
@@ -1708,12 +1714,15 @@ export function postProcessRenderedHtml(
   );
 
   // 2. Process Tables and Table Captions
-  const handleTableCaption = (captionRaw: string, tableHtml: string) => {
+  // `escapeCaption` 区分题注来源：注释/钩子里的题注是原始文本，必须转义；
+  // 从 <p> 文本提取的题注已被 marked 转义，再转义会导致 &amp; 二次转义。
+  const handleTableCaption = (captionRaw: string, tableHtml: string, escapeCaption: boolean) => {
     if (!tblConfig.showCaption || !captionRaw) {
       return tableHtml;
     }
 
-    let cleanCaption = captionRaw.replace(/^(?:图|表|Figure|Table)\s*\d*[:：]?\s*/i, '').trim();
+    const safeCaption = escapeCaption ? escapeHtmlText(captionRaw) : captionRaw;
+    let cleanCaption = safeCaption.replace(/^(?:图|表|Figure|Table)\s*\d*[:：]?\s*/i, '').trim();
     if (tblConfig.autoNumber) {
       counters.tableCount++;
       cleanCaption = `${tblConfig.numberPrefix}${counters.tableCount}: ${cleanCaption}`;
@@ -1731,19 +1740,19 @@ export function postProcessRenderedHtml(
   // 2a. Match comment captions: <!-- caption: XXX --> or <!-- table-caption: XXX --> (with optional <p> or newlines) before <table>
   processed = processed.replace(
     /(?:<p>\s*)?<!--\s*(?:table-)?caption:\s*([\s\S]*?)\s*-->(?:\s*<\/p>)?\s*(<table[\s\S]*?<\/table>)/gi,
-    (_, captionRaw, tableHtml) => handleTableCaption(captionRaw, tableHtml)
+    (_, captionRaw, tableHtml) => handleTableCaption(captionRaw, tableHtml, true)
   );
 
   // 2b. Match text captions: <p>表 1: XXX</p> or <p>[表 1: XXX]</p> or <p>Table 1: XXX</p> before <table>
   processed = processed.replace(
     /<p>\s*(?:\[)?(?:Table|表)\s*\d*[:：]?\s*(.*?)(?:\])?\s*<\/p>\s*(<table[\s\S]*?<\/table>)/gi,
-    (_, captionRaw, tableHtml) => handleTableCaption(captionRaw, tableHtml)
+    (_, captionRaw, tableHtml) => handleTableCaption(captionRaw, tableHtml, false)
   );
 
   // 2c. Match hook tags if present
   processed = processed.replace(
     /<div\s+class=["']doc-table-caption-hook["']\s+data-caption=["']([^"']*)["']><\/div>\s*(<table[\s\S]*?<\/table>)/gi,
-    (_, captionRaw, tableHtml) => handleTableCaption(captionRaw, tableHtml)
+    (_, captionRaw, tableHtml) => handleTableCaption(captionRaw, tableHtml, true)
   );
 
   blocks.forEach((block, placeholder) => {

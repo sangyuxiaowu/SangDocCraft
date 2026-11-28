@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlignmentType, BorderStyle, Paragraph, Table, TableCell, TableRow, TextRun, WidthType } from 'docx';
 import type { CoverDocxRenderContext, CoverRenderContext } from './contracts';
+import { escapeHtmlText } from '../utils/htmlEscape';
 
 const labelText = (label: string) => `${label}${/[:：]/.test(label) ? '' : '：'}`;
 
@@ -26,7 +27,7 @@ export function CoverMetadata({ context, defaultColumns = 1, width = '52%' }: { 
 export function coverMetadataHtml(context: CoverRenderContext, defaultColumns: 1 | 2 = 1, width = '52%'): string {
   if (!context.coverListItems || !context.coverListItems.length) return '';
   const columns = context.cover.coverListColumns ?? defaultColumns;
-  return `<div data-cover-columns="${columns}" style="display:grid;grid-template-columns:repeat(${columns},minmax(0,1fr));gap:12px 28px;width:${columns === 2 ? '80%' : width};max-width:${columns === 2 ? '80%' : '44%'};margin:0 auto;font-size:14px;text-align:left;">${context.coverListItems.map((item) => `<div style="display:grid;grid-template-columns:minmax(0,6em) minmax(0,1fr);align-items:end;gap:8px;min-width:0;"><span style="color:#334155;font-weight:500;white-space:pre-wrap;overflow-wrap:anywhere;">${labelText(item.label)}</span><span style="min-height:24px;border-bottom:1px solid #334155;padding:0 4px;text-align:center;color:#0f172a;font-weight:500;overflow-wrap:anywhere;">${item.value}</span></div>`).join('')}</div>`;
+  return `<div data-cover-columns="${columns}" style="display:grid;grid-template-columns:repeat(${columns},minmax(0,1fr));gap:12px 28px;width:${columns === 2 ? '80%' : width};max-width:${columns === 2 ? '80%' : '44%'};margin:0 auto;font-size:14px;text-align:left;">${context.coverListItems.map((item) => `<div style="display:grid;grid-template-columns:minmax(0,6em) minmax(0,1fr);align-items:end;gap:8px;min-width:0;"><span style="color:#334155;font-weight:500;white-space:pre-wrap;overflow-wrap:anywhere;">${escapeHtmlText(labelText(item.label))}</span><span style="min-height:24px;border-bottom:1px solid #334155;padding:0 4px;text-align:center;color:#0f172a;font-weight:500;overflow-wrap:anywhere;">${escapeHtmlText(item.value)}</span></div>`).join('')}</div>`;
 }
 
 export function coverMetadataDocx(context: CoverDocxRenderContext, defaultColumns: 1 | 2 = 1, singleWidth = 5200): Table[] {

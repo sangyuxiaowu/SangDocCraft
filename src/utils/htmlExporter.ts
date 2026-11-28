@@ -12,15 +12,16 @@ import { ensureMathLoaded } from './mathRenderer';
 import { getTocTitleCss, measureInlineCoverHeight } from './markdownParser';
 import { renderWatermarkHtml, renderWatermarkImageDefinition } from './watermark';
 import { getPageSections, resolveCoverList, resolveDynamicText, type SectionNames } from './dynamicFields';
+import { escapeHtmlAttr, escapeHtmlText } from './htmlEscape';
 
 function renderFooterHtml(pageNum: number, totalPages: number, footer: FooterConfig, meta: DocumentMeta, section?: SectionNames): string {
   if (!footer.show) return '';
   const slots = getFooterSlots(pageNum, totalPages, footer, meta, section);
   return `
     <div class="doc-footer">
-      <span class="footer-left">${slots.left}</span>
-      <span class="footer-center">${slots.center}</span>
-      <span class="footer-right">${slots.right}</span>
+      <span class="footer-left">${escapeHtmlText(slots.left)}</span>
+      <span class="footer-center">${escapeHtmlText(slots.center)}</span>
+      <span class="footer-right">${escapeHtmlText(slots.right)}</span>
     </div>
   `;
 }
@@ -110,6 +111,7 @@ export function generateStandaloneHtml(
     firstPageFooterShow: footer.show && (!hasInlineCover || !footer.hideOnCover),
     style,
     firstPageReservedHeight,
+    pageMargins: theme.pageLayout?.margins,
     mermaidHeights,
     infographicHeights,
     onParagraphContinuation: pageIndex => paragraphContinuations.add(pageOffset + pageIndex),
@@ -163,6 +165,7 @@ export function generateStandaloneHtml(
         fontFamily: fontStack,
         coverPageCount: hasStandaloneCover ? 1 : 0,
         contentPageCount: rawContentPages.length,
+        pageMargins: theme.pageLayout?.margins,
       })
     : [];
   const tocPageCount = tocChunks.length;
@@ -188,7 +191,7 @@ export function generateStandaloneHtml(
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${meta.title || '设计交付文档'}</title>
+  <title>${escapeHtmlText(meta.title || '设计交付文档')}</title>
   <style>
     @page {
       size: A4 portrait;
@@ -824,11 +827,11 @@ export function generateStandaloneHtml(
   <div class="a4-page cover-page-wrapper">
     ${renderWatermarkHtml(style.watermark, true, 'cover')}
     ${header.show && !header.hideOnCover ? `
-    ${header.logoUrl ? `<img src="${header.logoUrl}" style="position: absolute; left: ${theme.pageLayout?.margins?.left ?? 15}mm; top: ${header.logoTopOffset ?? 15}px; z-index: 10; height: ${header.logoHeight || 20}px; width: auto; object-fit: contain; opacity: ${header.logoOpacity ?? 1}; pointer-events: none;" alt="Header Logo" />` : ''}
+    ${header.logoUrl ? `<img src="${escapeHtmlAttr(header.logoUrl)}" style="position: absolute; left: ${theme.pageLayout?.margins?.left ?? 15}mm; top: ${header.logoTopOffset ?? 15}px; z-index: 10; height: ${header.logoHeight || 20}px; width: auto; object-fit: contain; opacity: ${header.logoOpacity ?? 1}; pointer-events: none;" alt="Header Logo" />` : ''}
     <div class="doc-header">
-      <span>${resolveDynamicText(header.leftText || '', meta, { h1: '', h2: '' })}</span>
-      <span class="doc-header-center">${resolveDynamicText(header.centerText || '', meta, { h1: '', h2: '' })}</span>
-      <span>${resolveDynamicText(header.rightText ?? meta.title ?? '', meta, { h1: '', h2: '' })}</span>
+      <span>${escapeHtmlText(resolveDynamicText(header.leftText || '', meta, { h1: '', h2: '' }))}</span>
+      <span class="doc-header-center">${escapeHtmlText(resolveDynamicText(header.centerText || '', meta, { h1: '', h2: '' }))}</span>
+      <span>${escapeHtmlText(resolveDynamicText(header.rightText ?? meta.title ?? '', meta, { h1: '', h2: '' }))}</span>
     </div>
     ` : ''}
 
@@ -849,11 +852,11 @@ export function generateStandaloneHtml(
   <div class="a4-page toc-page-wrapper">
     ${renderWatermarkHtml(style.watermark, false, `toc-${chunkIdx}`)}
     ${header.show ? `
-    ${header.logoUrl ? `<img src="${header.logoUrl}" style="position: absolute; left: ${theme.pageLayout?.margins?.left ?? 15}mm; top: ${header.logoTopOffset ?? 15}px; z-index: 10; height: ${header.logoHeight || 20}px; width: auto; object-fit: contain; opacity: ${header.logoOpacity ?? 1}; pointer-events: none;" alt="Header Logo" />` : ''}
+    ${header.logoUrl ? `<img src="${escapeHtmlAttr(header.logoUrl)}" style="position: absolute; left: ${theme.pageLayout?.margins?.left ?? 15}mm; top: ${header.logoTopOffset ?? 15}px; z-index: 10; height: ${header.logoHeight || 20}px; width: auto; object-fit: contain; opacity: ${header.logoOpacity ?? 1}; pointer-events: none;" alt="Header Logo" />` : ''}
     <div class="doc-header">
-      <div class="doc-header-left" style="margin-left: ${header.leftTextOffset ?? 0}px;"><span>${resolveDynamicText(header.leftText || '', meta, tocSection)}</span></div>
-      <span class="doc-header-center">${resolveDynamicText(header.centerText || '', meta, tocSection)}</span>
-      <span>${resolveDynamicText(header.rightText ?? meta.title ?? '', meta, tocSection)}</span>
+      <div class="doc-header-left" style="margin-left: ${header.leftTextOffset ?? 0}px;"><span>${escapeHtmlText(resolveDynamicText(header.leftText || '', meta, tocSection))}</span></div>
+      <span class="doc-header-center">${escapeHtmlText(resolveDynamicText(header.centerText || '', meta, tocSection))}</span>
+      <span>${escapeHtmlText(resolveDynamicText(header.rightText ?? meta.title ?? '', meta, tocSection))}</span>
     </div>
     ` : ''}
     <div class="toc-page">
@@ -901,11 +904,11 @@ export function generateStandaloneHtml(
   <div class="a4-page content-page-wrapper">
     ${renderWatermarkHtml(style.watermark, false, `content-${idx}`)}
     ${showPageHeader ? `
-    ${header.logoUrl ? `<img src="${header.logoUrl}" style="position: absolute; left: ${theme.pageLayout?.margins?.left ?? 15}mm; top: ${header.logoTopOffset ?? 15}px; z-index: 10; height: ${header.logoHeight || 20}px; width: auto; object-fit: contain; opacity: ${header.logoOpacity ?? 1}; pointer-events: none;" alt="Header Logo" />` : ''}
+    ${header.logoUrl ? `<img src="${escapeHtmlAttr(header.logoUrl)}" style="position: absolute; left: ${theme.pageLayout?.margins?.left ?? 15}mm; top: ${header.logoTopOffset ?? 15}px; z-index: 10; height: ${header.logoHeight || 20}px; width: auto; object-fit: contain; opacity: ${header.logoOpacity ?? 1}; pointer-events: none;" alt="Header Logo" />` : ''}
     <div class="doc-header">
-      <div class="doc-header-left" style="margin-left: ${header.leftTextOffset ?? 0}px;"><span>${resolveDynamicText(header.leftText || '', meta, section)}</span></div>
-      <span class="doc-header-center">${resolveDynamicText(header.centerText || '', meta, section)}</span>
-      <span>${resolveDynamicText(header.rightText ?? meta.title ?? '', meta, section)}</span>
+      <div class="doc-header-left" style="margin-left: ${header.leftTextOffset ?? 0}px;"><span>${escapeHtmlText(resolveDynamicText(header.leftText || '', meta, section))}</span></div>
+      <span class="doc-header-center">${escapeHtmlText(resolveDynamicText(header.centerText || '', meta, section))}</span>
+      <span>${escapeHtmlText(resolveDynamicText(header.rightText ?? meta.title ?? '', meta, section))}</span>
     </div>
     ` : ''}
     <div class="markdown-content">${inlineCover}${pageHtml}</div>

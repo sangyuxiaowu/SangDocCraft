@@ -1,6 +1,41 @@
 import { DiffHunk, DiffLine } from '../types/ai';
 
 /**
+ * 全量 LCS 的单元格上限：4M 单元格 ≈ 16MB（Uint32），超过则退化为“公共前后缀 + 中段整块替换”，
+ * 避免几千行文档把主线程内存打爆。
+ */
+const MAX_DIFF_CELLS = 4_000_000;
+
+function computePrefixSuffixDiff(linesA: string[], linesB: string[]): DiffLine[] {
+  const m = linesA.length;
+  const n = linesB.length;
+  let prefix = 0;
+  while (prefix < m && prefix < n && linesA[prefix] === linesB[prefix]) prefix++;
+  let suffix = 0;
+  while (suffix < m - prefix && suffix < n - prefix && linesA[m - 1 - suffix] === linesB[n - 1 - suffix]) suffix++;
+
+  const diff: DiffLine[] = [];
+  for (let i = 0; i < prefix; i++) {
+    diff.push({ type: 'same', content: linesA[i], oldLineNumber: i + 1, newLineNumber: i + 1 });
+  }
+  for (let i = prefix; i < m - suffix; i++) {
+    diff.push({ type: 'removed', content: linesA[i], oldLineNumber: i + 1 });
+  }
+  for (let j = prefix; j < n - suffix; j++) {
+    diff.push({ type: 'added', content: linesB[j], newLineNumber: j + 1 });
+  }
+  for (let k = suffix; k > 0; k--) {
+    diff.push({
+      type: 'same',
+      content: linesA[m - k],
+      oldLineNumber: m - k + 1,
+      newLineNumber: n - k + 1,
+    });
+  }
+  return diff;
+}
+
+/**
  * Standard line-by-line diff algorithm using Longest Common Subsequence (LCS)
  */
 export function computeLineDiff(originalText: string, modifiedText: string): DiffLine[] {
@@ -29,7 +64,12 @@ export function computeLineDiff(originalText: string, modifiedText: string): Dif
   const m = linesA.length;
   const n = linesB.length;
 
-  // For very large texts, optimize LCS or simple diff
+  // 超长文档：全量 LCS 的内存是 (m+1)*(n+1)*4B，几千行就会吃掉上百 MB，
+  // 超过阈值后退化为前后缀比对，保证仍有可用的 hunk 展示。
+  if (m * n > MAX_DIFF_CELLS) {
+    return computePrefixSuffixDiff(linesA, linesB);
+  }
+
   const dp: number[][] = Array.from({ length: m + 1 }, () => new Uint32Array(n + 1) as unknown as number[]);
 
   for (let i = 0; i < m; i++) {

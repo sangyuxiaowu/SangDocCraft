@@ -141,6 +141,13 @@ export async function unpackSangDocument(data: Uint8Array): Promise<SangDocument
   } catch {
     throw new Error('无法读取文档包，请确认文件是有效的 .sdc 文件');
   }
+  // 基础规模护栏：避免构造包在解压后把内存打满（.sdc 正常不超过数十 MB）
+  const entryCount = Object.keys(files).length;
+  let totalBytes = 0;
+  for (const key of Object.keys(files)) totalBytes += files[key]?.byteLength ?? 0;
+  if (entryCount > 5000 || totalBytes > 512 * 1024 * 1024) {
+    throw new Error('文档包体积异常，可能已损坏；请重新导出后再试');
+  }
   const manifest = parseJson<DocumentManifest>(files, 'manifest.json');
   if (manifest.format !== 'SangDocCraft' || manifest.formatVersion < 1 || manifest.formatVersion > SANG_DOCUMENT_FORMAT_VERSION) {
     throw new Error(`不支持的 SangDocCraft 文档版本: ${manifest.formatVersion}`);
@@ -148,6 +155,7 @@ export async function unpackSangDocument(data: Uint8Array): Promise<SangDocument
   const markdownFile = files['document.md'];
   if (!markdownFile) throw new Error('文档包缺少 document.md');
   const imageIndex = parseJson<ImageIndex>(files, 'images.json');
+  if (!imageIndex || !Array.isArray(imageIndex.images)) throw new Error('文档包中的 images.json 无效');
   const assets = await Promise.all(imageIndex.images.map(async (metadata): Promise<DocumentAsset> => {
     const assetData = files[assetPath(metadata)];
     if (!assetData) throw new Error(`文档包缺少图片 ${metadata.id}`);
@@ -156,11 +164,25 @@ export async function unpackSangDocument(data: Uint8Array): Promise<SangDocument
     }
     return { ...metadata, data: assetData };
   }));
+  const rawHistory = files['history.json'] ? parseJson<unknown>(files, 'history.json') : [];
+  if (!Array.isArray(rawHistory)) throw new Error('文档包中的 history.json 不是有效数组');
   const migrated = migrateDocumentData(manifest.formatVersion, {
     meta: files['meta.json'] ? parseJson(files, 'meta.json') : undefined,
     theme: parseJson<DocumentTheme>(files, 'theme.json'),
-    history: files['history.json'] ? parseJson<DocumentHistoryEntry[]>(files, 'history.json') : [],
+    history: rawHistory as DocumentHistoryEntry[],
   });
+  // settings.json 是后加的可选文件，旧版 .sdc 可能没有；缺失时用默认配置，存在但非法 JSON 仍按损坏包报错。
+  const rawSettings = files['settings.json']
+    ? parseJson<Partial<DocumentSettings> | null>(files, 'settings.json')
+    : null;
+  const settings: DocumentSettings = {
+    historyEnabled: rawSettings?.historyEnabled === true,
+    historyIdleMinutes: typeof rawSettings?.historyIdleMinutes === 'number'
+      && Number.isFinite(rawSettings.historyIdleMinutes)
+      && rawSettings.historyIdleMinutes > 0
+      ? rawSettings.historyIdleMinutes
+      : 10,
+  };
   let aiData: AiDocumentData | undefined;
   if (files['ai/chats.json']) {
     const stored = parseJson<{ snapshot: AiDocumentData['snapshot']; images: AiImageMetadata[] }>(files, 'ai/chats.json');
@@ -185,7 +207,7 @@ export async function unpackSangDocument(data: Uint8Array): Promise<SangDocument
     markdown: strFromU8(markdownFile),
     meta: migrated.meta,
     theme: migrated.theme,
-    settings: parseJson<DocumentSettings>(files, 'settings.json'),
+    settings,
     history: migrated.history,
     chatSessions: files['chats.json'] ? parseJson<DocumentChatSession[]>(files, 'chats.json') : [],
     ...(aiData ? { aiData } : {}),

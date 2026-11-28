@@ -142,4 +142,66 @@ describe('SangDocCraft document package', () => {
     expect(unpacked.meta).not.toHaveProperty('logoUrl');
     expect(unpacked.theme).not.toHaveProperty('meta');
   });
+
+  it('rejects packages whose history or image index is malformed', async () => {
+    const packed = packSangDocument({
+      id: 'doc-bad',
+      title: '损坏文档',
+      createdAt: '2026-09-15T00:00:00.000Z',
+      modifiedAt: '2026-09-15T01:00:00.000Z',
+      markdown: '# 测试',
+      meta,
+      theme: getRegisteredThemes()[0],
+      settings: { historyEnabled: true, historyIdleMinutes: 10 },
+      history: [],
+      chatSessions: [],
+      assets: [],
+    });
+    const files = unzipSync(packed);
+    files['history.json'] = strToU8('{"not":"an array"}');
+    await expect(unpackSangDocument(zipSync(files))).rejects.toThrow('history.json');
+
+    const files2 = unzipSync(packed);
+    files2['images.json'] = strToU8('{"images":"nope"}');
+    await expect(unpackSangDocument(zipSync(files2))).rejects.toThrow('images.json');
+  });
+
+  it('normalizes malformed settings instead of trusting them', async () => {
+    const packed = packSangDocument({
+      id: 'doc-settings',
+      title: '配置文档',
+      createdAt: '2026-09-15T00:00:00.000Z',
+      modifiedAt: '2026-09-15T01:00:00.000Z',
+      markdown: '# 测试',
+      meta,
+      theme: getRegisteredThemes()[0],
+      settings: { historyEnabled: true, historyIdleMinutes: 10 },
+      history: [],
+      chatSessions: [],
+      assets: [],
+    });
+    const files = unzipSync(packed);
+    files['settings.json'] = strToU8('{"historyEnabled":"yes","historyIdleMinutes":-3}');
+    const unpacked = await unpackSangDocument(zipSync(files));
+    expect(unpacked.settings).toEqual({ historyEnabled: false, historyIdleMinutes: 10 });
+  });
+
+  it('falls back to default settings when a legacy package has no settings.json', async () => {
+    const files = unzipSync(packSangDocument({
+      id: 'doc-legacy',
+      title: '旧包',
+      createdAt: '2025-01-01T00:00:00.000Z',
+      modifiedAt: '2025-01-01T00:10:00.000Z',
+      markdown: '# 旧文档',
+      meta,
+      theme: getRegisteredThemes()[0],
+      settings: { historyEnabled: true, historyIdleMinutes: 30 },
+      history: [],
+      chatSessions: [],
+      assets: [],
+    }));
+    delete files['settings.json'];
+    const unpacked = await unpackSangDocument(zipSync(files));
+    expect(unpacked.settings).toEqual({ historyEnabled: false, historyIdleMinutes: 10 });
+  });
 });

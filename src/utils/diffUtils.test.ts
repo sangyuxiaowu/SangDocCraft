@@ -81,4 +81,20 @@ Line 5`;
     const rejected = rejectAllHunks(hunks);
     expect(reconstructFromHunks(rejected)).toBe(original);
   });
+
+  it('degrades to prefix/suffix diff for very large documents instead of allocating the full LCS table', () => {
+    const head = ['head'];
+    const tail = ['tail'];
+    const a = [...head, ...Array.from({ length: 2100 }, (_, i) => `old-${i}`), ...tail];
+    const b = [...head, ...Array.from({ length: 2100 }, (_, i) => `new-${i}`), ...tail];
+
+    const diff = computeLineDiff(a.join('\n'), b.join('\n'));
+
+    expect(diff[0]).toMatchObject({ type: 'same', content: 'head', oldLineNumber: 1, newLineNumber: 1 });
+    expect(diff.at(-1)).toMatchObject({ type: 'same', content: 'tail', newLineNumber: b.length });
+    expect(diff.filter(line => line.type === 'removed')).toHaveLength(2100);
+    expect(diff.filter(line => line.type === 'added')).toHaveLength(2100);
+    expect(diff.filter(line => line.type === 'removed')[0].oldLineNumber).toBe(2);
+    expect(diff.filter(line => line.type === 'added')[0].newLineNumber).toBe(2);
+  });
 });

@@ -1,7 +1,13 @@
 import type { DocumentHistoryEntry, DocumentMeta, DocumentSettings, DocumentTheme } from '../types';
 import { PRESET_THEMES } from '../data/presetThemes';
 import { DEFAULT_DOCUMENT_META } from '../data/defaultDocumentMeta';
-import { CURRENT_DOCUMENT_FORMAT_VERSION, migrateDocumentData } from './documentMigrations';
+import {
+  CURRENT_DOCUMENT_FORMAT_VERSION,
+  CURRENT_THEME_FORMAT_VERSION,
+  migrateDocumentData,
+  migrateThemeData,
+  normalizeDocumentMeta,
+} from './documentMigrations';
 import { getActiveDocumentIds, withDocumentStorageLock } from './documentSession';
 import type { AiDocumentData } from './aiDocumentStorage';
 import {
@@ -46,19 +52,41 @@ export interface DocumentDraftSummary {
   lineCount: number;
 }
 
+let databasePromise: Promise<IDBDatabase> | undefined;
+
 function openDatabase(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (databasePromise) return databasePromise;
+  databasePromise = new Promise((resolve, reject) => {
     const request = indexedDB.open(DATABASE_NAME, 1);
     request.onupgradeneeded = () => request.result.createObjectStore(STORE_NAME, { keyPath: 'documentId' });
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const database = request.result;
+      // 连接被外部关闭/升级时释放缓存，下一次调用会重新打开
+      database.onclose = () => { databasePromise = undefined; };
+      database.onversionchange = () => { database.close(); databasePromise = undefined; };
+      resolve(database);
+    };
+    request.onerror = () => {
+      databasePromise = undefined;
+      reject(request.error);
+    };
   });
+  return databasePromise;
 }
 
 function requestResult<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
+  });
+}
+
+/** 等待写事务真正提交，避免「请求成功但还没落库」时窗口被关闭导致丢数据 */
+function transactionDone(transaction: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error ?? new Error('IndexedDB 事务被中止'));
   });
 }
 
@@ -82,9 +110,23 @@ function migrateStoredDraft(stored: StoredDocumentDraft): { draft: DocumentDraft
   } catch (error) {
     recovered = true;
     console.error(`Draft ${stored.documentId} theme migration failed, using the default theme:`, error);
+    // 逐块降级：只有真正坏掉的部分才回落默认值，避免因为 history 损坏
+    // 把用户的标题、单位与自定义主题一并覆盖掉。
+    let meta: DocumentMeta;
+    try {
+      meta = normalizeDocumentMeta(stored.meta);
+    } catch {
+      meta = structuredClone(DEFAULT_DOCUMENT_META);
+    }
+    let theme: DocumentTheme;
+    try {
+      theme = migrateThemeData(CURRENT_THEME_FORMAT_VERSION, stored.theme);
+    } catch {
+      theme = structuredClone(PRESET_THEMES[0]);
+    }
     migrated = {
-      meta: structuredClone(DEFAULT_DOCUMENT_META),
-      theme: structuredClone(PRESET_THEMES[0]),
+      meta,
+      theme,
       history: [],
     };
   }
@@ -125,10 +167,11 @@ function summarizeDraft(stored: StoredDocumentDraft): DocumentDraftSummary {
 export async function saveDraft(draft: DocumentDraft): Promise<void> {
   const database = await openDatabase();
   const transaction = database.transaction(STORE_NAME, 'readwrite');
-  await requestResult(transaction.objectStore(STORE_NAME).put({
+  transaction.objectStore(STORE_NAME).put({
     ...draft,
     formatVersion: CURRENT_DOCUMENT_FORMAT_VERSION,
-  }));
+  });
+  await transactionDone(transaction);
 }
 
 export async function getDraft(documentId: string): Promise<DocumentDraft | undefined> {
@@ -145,6 +188,7 @@ export async function deleteDraft(documentId: string): Promise<void> {
   const database = await openDatabase();
   const transaction = database.transaction(STORE_NAME, 'readwrite');
   transaction.objectStore(STORE_NAME).delete(documentId);
+  await transactionDone(transaction);
 }
 
 export async function getAllDrafts(): Promise<DocumentDraft[]> {
@@ -152,7 +196,7 @@ export async function getAllDrafts(): Promise<DocumentDraft[]> {
   const migratedDrafts = storedDrafts.map(migrateStoredDraft);
   await Promise.all(migratedDrafts.map(({ draft, needsWrite }) => needsWrite ? saveDraft(draft) : Promise.resolve()));
   const drafts = migratedDrafts.map(({ draft }) => draft);
-  return drafts.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+  return drafts.sort((left, right) => String(right.updatedAt ?? '').localeCompare(String(left.updatedAt ?? '')));
 }
 
 export async function getUnsavedDrafts(): Promise<DocumentDraft[]> {
@@ -165,7 +209,7 @@ export async function getUnsavedDraftSummaries(): Promise<DocumentDraftSummary[]
   const drafts = await getStoredDrafts();
   return drafts
     .filter((draft) => !draft.savedToSdc)
-    .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+    .sort((left, right) => String(right.updatedAt ?? '').localeCompare(String(left.updatedAt ?? '')))
     .map(summarizeDraft);
 }
 
@@ -180,6 +224,7 @@ export async function clearAllDrafts(): Promise<void> {
   const database = await openDatabase();
   const transaction = database.transaction(STORE_NAME, 'readwrite');
   transaction.objectStore(STORE_NAME).clear();
+  await transactionDone(transaction);
 }
 
 /**

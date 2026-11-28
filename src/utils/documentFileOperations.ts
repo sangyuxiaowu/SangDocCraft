@@ -140,7 +140,7 @@ export function downloadSangDocument(sangDocument: SangDocument): void {
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export async function saveSangDocument(document: SangDocument, path?: string): Promise<string | undefined> {
