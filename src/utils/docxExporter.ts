@@ -32,6 +32,7 @@ import { registerMathExtensions, renderMathPng } from './mathRenderer';
 import { splitExplicitPages } from './pageBreaks';
 import { extractImageDimensionSuffix } from './imageDimensions';
 import { resolveCoverList, resolveDynamicText } from './dynamicFields';
+import { splitManualTocMarkdown } from './markdownParser';
 
 // 公式需要先注册 marked 扩展，才能在此链路中拿到 mathInline / mathBlock token
 registerMathExtensions();
@@ -114,7 +115,12 @@ export async function createDocxBlob(markdownText: string, meta: DocumentMeta, t
   const coverTemplate = getCoverTemplate(cover.coverStyle);
   const hasStandaloneCover = cover.showCover && coverTemplate.standalone !== false;
   const hasInlineCover = cover.showCover && coverTemplate.standalone === false;
-  const hasToc = toc.show && !hasInlineCover;
+  // DOCX 手动目录暂不支持 includeHeadingsBeforeToc 的“目录前标题过滤”语义；该选项仅适用于 HTML/预览。
+  const manualTocSegments = toc.show && !hasInlineCover && toc.insertionMode === 'manual'
+    ? splitManualTocMarkdown(markdownText)
+    : null;
+  const manualTocMode = manualTocSegments?.hasMarker === true;
+  const hasToc = toc.show && !hasInlineCover && !manualTocMode;
   const bodyText = markdownText;
   const headings = new Set<number>();
   const headingTexts = new Map<number, string>();
@@ -480,6 +486,9 @@ export async function createDocxBlob(markdownText: string, meta: DocumentMeta, t
     ...marked.lexer(page),
   ]);
   const headingCounters = [0, 0, 0, 0];
+  let manualTocSeen = false;
+  let manualTocStartIndex = -1;
+  let manualTocEndIndex = -1;
   const mermaidCaptions = new Map<number, string>();
   const tableCaptions = new Map<number, string>();
 
@@ -535,7 +544,10 @@ export async function createDocxBlob(markdownText: string, meta: DocumentMeta, t
 
         const headingConfig = style.headingFonts[`h${Math.min(level, 4)}` as 'h1' | 'h2' | 'h3' | 'h4'];
         const headingFont = headingConfig.fontFamily === 'inherit' ? undefined : headingConfig.fontFamily;
-        const headingPrefix = getHeadingText('', level, headingCounters, toc.headingNumbering).trim();
+        const beforeToc = manualTocMode && !manualTocSeen;
+        const headingPrefix = beforeToc && toc.numberHeadingsBeforeToc !== true
+          ? ''
+          : getHeadingText('', level, headingCounters, toc.headingNumbering).trim();
 
         sectionsChildren.push(
           new Paragraph({
@@ -567,6 +579,38 @@ export async function createDocxBlob(markdownText: string, meta: DocumentMeta, t
       }
 
       case 'paragraph': {
+        if (manualTocMode && /^\s*\[TOC\]\s*$/.test(token.text || token.raw || '')) {
+          manualTocStartIndex = sectionsChildren.length;
+          const titleStyle = toc.titleStyle ?? 'underline';
+          const titleFont = getTocTitleFont(toc);
+          sectionsChildren.push(new Paragraph({
+            alignment: toc.titleCenter ? AlignmentType.CENTER : undefined,
+            spacing: { before: titleFont.marginBefore * 15, after: titleFont.marginAfter * 15 },
+            border: titleStyle === 'underline'
+              ? { bottom: { color: accentHex, style: BorderStyle.SINGLE, size: 12, space: 6 } }
+              : titleStyle === 'accent-block'
+              ? { left: { color: accentHex, style: BorderStyle.SINGLE, size: 30, space: 8 } }
+              : undefined,
+            shading: titleStyle === 'badge' ? { type: ShadingType.PERCENT_10, color: accentHex, fill: 'FFFFFF' } : undefined,
+            children: [new TextRun({
+              text: toc.title || '目 录',
+              bold: titleFont.bold,
+              italics: titleFont.italic,
+              underline: titleFont.underline ? {} : undefined,
+              size: titleFont.fontSize * 2,
+              color: primaryHex,
+              font: titleFont.fontFamily && titleFont.fontFamily !== 'inherit' ? titleFont.fontFamily : fontName,
+            })],
+          }), new TableOfContents('目录概览', {
+            hyperlink: true,
+            headingStyleRange: `1-${toc.maxDepth}`,
+          }));
+          manualTocEndIndex = sectionsChildren.length;
+          manualTocSeen = true;
+          if (toc.numberHeadingsBeforeToc !== true) headingCounters.fill(0);
+          break;
+        }
+
         const paragraphTokens = token.tokens || [{ type: 'text', text: token.text }];
         const suffixText = paragraphTokens[1]?.type === 'text' ? paragraphTokens[1].text : '';
         const imageSuffix = paragraphTokens[0]?.type === 'image' && paragraphTokens.length <= 2
@@ -978,8 +1022,44 @@ export async function createDocxBlob(markdownText: string, meta: DocumentMeta, t
       },
     },
   };
+  const splitManualTocSection = manualTocMode && toc.resetPageNumberAfterToc === true && manualTocEndIndex > 0;
   const splitTocSection = hasToc && toc.pageBreakAfter && tocEndIndex >= tocStartIndex;
-  const documentSections = splitTocSection
+  const documentSections = splitManualTocSection
+    ? [
+      {
+        properties: {
+          ...pageProperties,
+          type: SectionType.NEXT_PAGE,
+          titlePage: cover.showCover && (header.hideOnCover || footer.hideOnCover),
+        },
+        headers: {
+          first: new Header({ children: header.hideOnCover ? [] : headerChildren }),
+          default: new Header({ children: headerChildren }),
+        },
+        footers: {
+          first: new Footer({ children: footer.hideOnCover ? [] : footerChildren }),
+          default: new Footer({ children: footerChildren }),
+        },
+        children: sectionsChildren.slice(0, manualTocEndIndex),
+      },
+      {
+        properties: {
+          ...pageProperties,
+          type: SectionType.CONTINUOUS,
+          pageNumbers: { start: 1 },
+        },
+        headers: {
+          first: new Header({ children: headerChildren }),
+          default: new Header({ children: headerChildren }),
+        },
+        footers: {
+          first: new Footer({ children: footerChildren }),
+          default: new Footer({ children: footerChildren }),
+        },
+        children: sectionsChildren.slice(manualTocEndIndex),
+      },
+    ]
+    : splitTocSection
     ? [
       {
         properties: {

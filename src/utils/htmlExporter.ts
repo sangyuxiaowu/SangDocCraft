@@ -3,7 +3,7 @@ import { getDocumentColorVariables } from './documentColors';
 import { transformMarkdownHeadings } from './htmlBlocks';
 import { DocumentTheme, FooterConfig, DocumentMeta } from '../types';
 import { getFooterSlots, getHeadingText, getTocTitleStyleObject, styleObjectToCss } from './documentStructure';
-import { extractTocHeadings, assignTocPageNumbers, paginateTocItemsByDom, buildTocItemHtml, buildTocTitleHtml, buildTocPageIndicator, paginateContentByDom, preprocessMarkdownCaptions, postProcessRenderedHtml, getDocumentFontStack, getMarkdownBodyCss, hasImageDimensions, rememberImageDimensions } from './markdownParser';
+import { extractTocHeadings, extractManualTocHeadings, splitManualTocMarkdown, assignTocPageNumbers, paginateTocItemsByDom, buildTocItemHtml, buildTocTitleHtml, buildTocPageIndicator, paginateContentByDom, preprocessMarkdownCaptions, postProcessRenderedHtml, getDocumentFontStack, getMarkdownBodyCss, hasImageDimensions, rememberImageDimensions } from './markdownParser';
 import { fetchImageBinary } from './tauriHelper';
 import { getCoverTemplate } from '../themes/themeRegistry';
 import { renderMermaidInHtml } from './mermaidRenderer';
@@ -95,7 +95,8 @@ export function generateStandaloneHtml(
   const paragraphContinuations = new Set<number>();
   const paragraphPrefixes = new Map<number, string>();
   const paragraphSuffixes = new Map<number, string>();
-  const rawContentPages = paginateContentByDom(markdownText, {
+  const manualSegments = hasToc && toc.insertionMode === 'manual' ? splitManualTocMarkdown(markdownText) : null;
+  const paginateSegment = (segmentMarkdown: string, pageOffset: number, firstPageReservedHeight: number) => paginateContentByDom(segmentMarkdown, {
     fontSize: style.fontSize,
     lineHeight: style.lineHeight,
     fontFamily: fontStack,
@@ -108,24 +109,50 @@ export function generateStandaloneHtml(
     firstPageHeaderShow: header.show && (!hasInlineCover || !header.hideOnCover),
     firstPageFooterShow: footer.show && (!hasInlineCover || !footer.hideOnCover),
     style,
-    firstPageReservedHeight: hasInlineCover
-      ? measureInlineCoverHeight(coverTemplate.renderHtml({ meta, cover, style, coverListItems }), style, coverTemplate.inlinePageHeight)
-      : 0,
+    firstPageReservedHeight,
     mermaidHeights,
     infographicHeights,
-    onParagraphContinuation: pageIndex => paragraphContinuations.add(pageIndex),
+    onParagraphContinuation: pageIndex => paragraphContinuations.add(pageOffset + pageIndex),
     onParagraphSplit: (pageIndex, closing, opening) => {
-      paragraphSuffixes.set(pageIndex, closing);
-      paragraphPrefixes.set(pageIndex + 1, opening);
+      paragraphSuffixes.set(pageOffset + pageIndex, closing);
+      paragraphPrefixes.set(pageOffset + pageIndex + 1, opening);
     },
   });
+
+  const inlineCoverReservedHeight = hasInlineCover
+    ? measureInlineCoverHeight(coverTemplate.renderHtml({ meta, cover, style, coverListItems }), style, coverTemplate.inlinePageHeight)
+    : 0;
+  const manualMode = manualSegments?.hasMarker === true;
+  let beforePageCount = 0;
+  let rawContentPages: string[];
+  if (manualMode) {
+    const beforePages = manualSegments.beforeMarkdown.trim()
+      ? paginateSegment(manualSegments.beforeMarkdown, 0, inlineCoverReservedHeight)
+      : [];
+    beforePageCount = beforePages.length;
+    const afterPages = manualSegments.afterMarkdown.trim()
+      ? paginateSegment(manualSegments.afterMarkdown, beforePageCount, 0)
+      : [];
+    rawContentPages = [...beforePages, ...afterPages];
+  } else {
+    rawContentPages = paginateSegment(markdownText, 0, inlineCoverReservedHeight);
+  }
   const contentSections = getPageSections(rawContentPages);
   const tocSection = { h1: toc.title || '目 录', h2: toc.title || '目 录' };
 
   // Build TOC page numbers from the exact pages used by the export.
   // 目录分页与预览共用同一套「真实高度自适应」测量，保证页码一致。
   const tocHeadings = hasToc
-    ? extractTocHeadings(rawContentPages, toc.maxDepth || 3, toc.headingNumbering)
+    ? (manualMode
+      ? extractManualTocHeadings(
+          rawContentPages.slice(0, beforePageCount),
+          rawContentPages.slice(beforePageCount),
+          toc.maxDepth || 3,
+          toc.headingNumbering,
+          toc.includeHeadingsBeforeToc === true,
+          toc.numberHeadingsBeforeToc === true,
+        )
+      : extractTocHeadings(rawContentPages, toc.maxDepth || 3, toc.headingNumbering))
     : [];
   const tocChunks = hasToc
     ? paginateTocItemsByDom(tocHeadings, {
@@ -140,7 +167,11 @@ export function generateStandaloneHtml(
     : [];
   const tocPageCount = tocChunks.length;
   const firstContentPageNum = (hasStandaloneCover ? 1 : 0) + (hasToc ? tocPageCount : 0) + 1;
-  const tocPages = tocChunks.map((chunk) => assignTocPageNumbers(chunk, firstContentPageNum));
+  const tocPages = tocChunks.map((chunk) => assignTocPageNumbers(chunk, firstContentPageNum, manualMode ? {
+    beforeContentPageCount: beforePageCount,
+    tocPageCount,
+    resetPageNumberAfterToc: toc.resetPageNumberAfterToc === true,
+  } : undefined));
 
   // Calculate total pages
   const coverCount = hasStandaloneCover ? 1 : 0;
@@ -809,50 +840,55 @@ export function generateStandaloneHtml(
   </div>
   ` : ''}
 
-  ${hasToc ? tocPages.map((chunk, chunkIdx) => {
-    const tocPageNum = (hasStandaloneCover ? 1 : 0) + chunkIdx + 1;
-    return `
+  ${(() => {
+    let pageNumCounter = hasStandaloneCover ? 2 : 1;
+
+    const renderTocPages = () => tocPages.map((chunk, chunkIdx) => {
+      const tocPageNum = pageNumCounter++;
+      return `
   <div class="a4-page toc-page-wrapper">
     ${renderWatermarkHtml(style.watermark, false, `toc-${chunkIdx}`)}
     ${header.show ? `
     ${header.logoUrl ? `<img src="${header.logoUrl}" style="position: absolute; left: ${theme.pageLayout?.margins?.left ?? 15}mm; top: ${header.logoTopOffset ?? 15}px; z-index: 10; height: ${header.logoHeight || 20}px; width: auto; object-fit: contain; opacity: ${header.logoOpacity ?? 1}; pointer-events: none;" alt="Header Logo" />` : ''}
     <div class="doc-header">
-      <div class="doc-header-left" style="margin-left: ${header.leftTextOffset ?? 0}px;">
-        <span>${resolveDynamicText(header.leftText || '', meta, tocSection)}</span>
-      </div>
+      <div class="doc-header-left" style="margin-left: ${header.leftTextOffset ?? 0}px;"><span>${resolveDynamicText(header.leftText || '', meta, tocSection)}</span></div>
       <span class="doc-header-center">${resolveDynamicText(header.centerText || '', meta, tocSection)}</span>
       <span>${resolveDynamicText(header.rightText ?? meta.title ?? '', meta, tocSection)}</span>
     </div>
     ` : ''}
-
     <div class="toc-page">
       ${chunkIdx === 0 || toc.titleOnEveryPage
         ? buildTocTitleHtml(toc, 'toc-title', toc.titleOnEveryPage ? buildTocPageIndicator(chunkIdx, tocPages.length) : '')
         : ''}
-      ${chunk.length === 0 ? `
-        <p style="color: #94a3b8; font-style: italic; font-size: 13px;">尚未在文档中发现标题项...</p>
-      ` : `
-        <div class="toc-list">
-          ${chunk.map((item) => buildTocItemHtml(item, toc, String(item.pageNumber ?? 1), { href: `#${item.id}`, className: 'toc-item' })).join('')}
-        </div>
+      ${chunk.length === 0 ? '<p style="color: #94a3b8; font-style: italic; font-size: 13px;">尚未在文档中发现标题项...</p>' : `
+        <div class="toc-list">${chunk.map((item) => buildTocItemHtml(item, toc, String(item.pageNumber ?? 1), { href: `#${item.id}`, className: 'toc-item' })).join('')}</div>
       `}
     </div>
-
     ${footer.show ? renderFooterHtml(tocPageNum, totalPages, footer, meta, tocSection) : ''}
-  </div>
-  `;
-  }).join('') : ''}
+  </div>`;
+    }).join('');
 
-  ${(() => {
     const exportCounters = { imgCount: 0, tableCount: 0 };
     const headingCounters = [0, 0, 0, 0];
     const tocAnchorIndex = { value: 0 };
-    return rawContentPages.map((pageMd, idx) => {
-      const pageNum = (hasStandaloneCover ? 1 : 0) + (hasToc ? tocPages.length : 0) + idx + 1;
+    const renderContentPages = (fromIndex: number, toIndex: number) => rawContentPages.slice(fromIndex, toIndex).map((pageMd, relativeIndex) => {
+      const idx = fromIndex + relativeIndex;
+      if (manualMode && idx === beforePageCount && toc.numberHeadingsBeforeToc !== true) headingCounters.fill(0);
+      const pageNum = pageNumCounter++;
+      const isAfterToc = manualMode && idx >= beforePageCount;
+      const displayPageNum = toc.resetPageNumberAfterToc === true && isAfterToc
+        ? idx - beforePageCount + 1
+        : pageNum;
+      const displayTotalPages = toc.resetPageNumberAfterToc === true && isAfterToc
+        ? rawContentPages.length - beforePageCount
+        : totalPages;
       const section = contentSections[idx];
       const preprocessed = preprocessMarkdownCaptions((paragraphPrefixes.get(idx) ?? '') + (pageMd || '') + (paragraphSuffixes.get(idx) ?? ''));
       const rawHtml = marked.parse(preprocessed) as string;
-      const numberedHtml = addHeadingNumbers(rawHtml, toc.headingNumbering, headingCounters);
+      const beforeToc = manualMode && idx < beforePageCount;
+      const numberedHtml = beforeToc && toc.numberHeadingsBeforeToc !== true
+        ? rawHtml
+        : addHeadingNumbers(rawHtml, toc.headingNumbering, headingCounters);
       const renderedHtml = postProcessRenderedHtml(numberedHtml, style, exportCounters, theme.mermaid, paragraphContinuations.has(idx));
       const pageHtml = hasToc ? addTocAnchors(renderedHtml, toc.maxDepth || 3, tocAnchorIndex) : renderedHtml;
       const inlineCover = hasInlineCover && idx === 0
@@ -867,23 +903,24 @@ export function generateStandaloneHtml(
     ${showPageHeader ? `
     ${header.logoUrl ? `<img src="${header.logoUrl}" style="position: absolute; left: ${theme.pageLayout?.margins?.left ?? 15}mm; top: ${header.logoTopOffset ?? 15}px; z-index: 10; height: ${header.logoHeight || 20}px; width: auto; object-fit: contain; opacity: ${header.logoOpacity ?? 1}; pointer-events: none;" alt="Header Logo" />` : ''}
     <div class="doc-header">
-      <div class="doc-header-left" style="margin-left: ${header.leftTextOffset ?? 0}px;">
-        <span>${resolveDynamicText(header.leftText || '', meta, section)}</span>
-      </div>
+      <div class="doc-header-left" style="margin-left: ${header.leftTextOffset ?? 0}px;"><span>${resolveDynamicText(header.leftText || '', meta, section)}</span></div>
       <span class="doc-header-center">${resolveDynamicText(header.centerText || '', meta, section)}</span>
       <span>${resolveDynamicText(header.rightText ?? meta.title ?? '', meta, section)}</span>
     </div>
     ` : ''}
-
-    <div class="markdown-content">
-      ${inlineCover}
-      ${pageHtml}
-    </div>
-
-    ${showPageFooter ? renderFooterHtml(pageNum, totalPages, footer, meta, section) : ''}
-  </div>
-  `;
+    <div class="markdown-content">${inlineCover}${pageHtml}</div>
+    ${showPageFooter ? renderFooterHtml(displayPageNum, displayTotalPages, footer, meta, section) : ''}
+  </div>`;
     }).join('');
+
+    if (manualMode) {
+      return renderContentPages(0, beforePageCount)
+        + (hasToc ? renderTocPages() : '')
+        + renderContentPages(beforePageCount, rawContentPages.length);
+    }
+
+    return (hasToc ? renderTocPages() : '')
+      + renderContentPages(0, rawContentPages.length);
   })()}
   <div class="export-attribution">
     本文档由 SangDocCraft 生成 · 开源地址：<a href="https://github.com/sangyuxiaowu/SangDocCraft?wt.mc_id=DT-MVP-5005195">https://github.com/sangyuxiaowu/SangDocCraft</a> · 工具版本：v${__APP_VERSION__}

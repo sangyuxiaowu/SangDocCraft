@@ -618,3 +618,30 @@ it.each(['minimal-header', 'minimal-logo'])('disables the TOC and hides the firs
     vi.unstubAllGlobals();
   }
 });
+
+it('uses an in-document Word TOC field for manual placement', async () => {
+  let exportedBlob: Blob | undefined;
+  vi.stubGlobal('URL', {
+    createObjectURL: (blob: Blob) => { exportedBlob = blob; return 'blob:document'; },
+    revokeObjectURL: vi.fn(),
+  });
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  const base = PRESET_THEMES[0];
+
+  try {
+    await exportToDocx('# 摘要\n\n[TOC]\n\n# 第一章\n\n正文', DEFAULT_DOCUMENT_META, {
+      ...base,
+      cover: { ...base.cover, showCover: false },
+      toc: { ...base.toc, show: true, insertionMode: 'manual', resetPageNumberAfterToc: true },
+    });
+    const files = unzipSync(new Uint8Array(await exportedBlob!.arrayBuffer()));
+    const documentXml = strFromU8(files['word/document.xml']);
+    expect(documentXml).not.toContain('[TOC]');
+    expect(documentXml).toContain('目录概览');
+    expect(documentXml).toMatch(/TOC|PAGEREF/i);
+    expect(documentXml).toContain('摘要');
+    expect(documentXml).toContain('第一章');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

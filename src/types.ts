@@ -93,6 +93,14 @@ export interface TocLevelStyle extends TocTitleFont {
 
 export interface TocConfig {
   show: boolean;
+  /** 目录位置：默认自动插入，或在正文中的 [TOC] 标记处插入 */
+  insertionMode?: 'auto' | 'manual';
+  /** 手动插入时，目录是否包含目录标记之前的标题 */
+  includeHeadingsBeforeToc?: boolean;
+  /** 手动插入时，目录标记之前的标题是否参与自动编号 */
+  numberHeadingsBeforeToc?: boolean;
+  /** 手动插入时，目录结束后正文页码是否从 1 开始 */
+  resetPageNumberAfterToc?: boolean;
   title: string;
   titleStyle?: 'underline' | 'accent-block' | 'badge' | 'minimal';
   titleCenter?: boolean;

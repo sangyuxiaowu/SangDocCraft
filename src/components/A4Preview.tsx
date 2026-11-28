@@ -29,7 +29,7 @@ import {
   getTocTextStyleObject,
   getTocTitleStyleObject,
 } from '../utils/documentStructure';
-import { parseTableOfContents, extractTocHeadings, assignTocPageNumbers, paginateTocItemsByDom, paginateContentByDom, preprocessMarkdownCaptions, postProcessRenderedHtml, getDocumentFontStack, getMarkdownBodyCss, rememberImageDimensions } from '../utils/markdownParser';
+import { parseTableOfContents, extractTocHeadings, extractManualTocHeadings, splitManualTocMarkdown, assignTocPageNumbers, paginateTocItemsByDom, paginateContentByDom, preprocessMarkdownCaptions, postProcessRenderedHtml, getDocumentFontStack, getMarkdownBodyCss, rememberImageDimensions } from '../utils/markdownParser';
 import { resolveImageSrc, resolvePreviewImageSrc } from '../utils/tauriHelper';
 import { getCoverTemplate } from '../themes/themeRegistry';
 import { renderMermaidElements } from '../utils/mermaidRenderer';
@@ -153,6 +153,8 @@ export function getPreviewPageLocation(markdown: string, pages: string[], positi
 interface PageItem {
   type: 'cover' | 'toc' | 'content';
   pageNum: number;
+  displayPageNum?: number;
+  displayTotalPages?: number;
   section?: SectionNames;
   contentHtml?: string;
   tocChunk?: TocItem[];
@@ -452,11 +454,17 @@ export const A4Preview: React.FC<A4PreviewProps> = React.memo(function A4Preview
   const inlineCoverHeight = useMemo(() => hasInlineCover
     ? measureInlineCoverHeight(coverTemplate.renderHtml({ meta, cover, style, coverListItems: resolveCoverList(cover.coverlist ?? [], meta) }), style, coverTemplate.inlinePageHeight)
     : 0, [hasInlineCover, coverTemplate, meta, cover, style, fontEpoch]);
+  const manualTocSegments = useMemo(() => (
+    hasToc && toc.insertionMode === 'manual' ? splitManualTocMarkdown(markdown) : null
+  ), [markdown, hasToc, toc.insertionMode]);
+
   const contentPagination = useMemo(() => {
     const paragraphContinuations = new Set<number>();
     const paragraphPrefixes = new Map<number, string>();
     const paragraphSuffixes = new Map<number, string>();
-    const pages = paginateContentByDom(markdown, {
+    const manualPages = manualTocSegments?.hasMarker === true;
+
+    const paginateSegment = (segmentMarkdown: string, pageOffset: number, firstPageReservedHeight: number) => paginateContentByDom(segmentMarkdown, {
       fontSize: style.fontSize,
       lineHeight: style.lineHeight,
       fontFamily: fontStack,
@@ -469,26 +477,56 @@ export const A4Preview: React.FC<A4PreviewProps> = React.memo(function A4Preview
       firstPageHeaderShow: header.show && (!hasInlineCover || !header.hideOnCover),
       firstPageFooterShow: footer.show && (!hasInlineCover || !footer.hideOnCover),
       style,
-      firstPageReservedHeight: inlineCoverHeight,
+      firstPageReservedHeight,
       pageMargins,
       zoom: zoom / 100,
       mermaidHeights,
       infographicHeights,
-      onParagraphContinuation: pageIndex => paragraphContinuations.add(pageIndex),
+      onParagraphContinuation: pageIndex => paragraphContinuations.add(pageOffset + pageIndex),
       onParagraphSplit: (pageIndex, closing, opening) => {
-        paragraphSuffixes.set(pageIndex, closing);
-        paragraphPrefixes.set(pageIndex + 1, opening);
+        paragraphSuffixes.set(pageOffset + pageIndex, closing);
+        paragraphPrefixes.set(pageOffset + pageIndex + 1, opening);
       },
     });
-    return { pages, paragraphContinuations, paragraphPrefixes, paragraphSuffixes };
-  }, [markdown, fontStack, header.show, header.hideOnCover, footer.show, footer.hideOnCover, hasInlineCover, inlineCoverHeight, style, pageMargins, mermaidHeights, infographicHeights, mathEpoch, imageEpoch, fontEpoch, assetRevision, zoom]);
+
+    if (!manualPages) {
+      const pages = paginateSegment(markdown, 0, inlineCoverHeight);
+      return { pages, paragraphContinuations, paragraphPrefixes, paragraphSuffixes, beforePageCount: 0, manualMode: false };
+    }
+
+    const beforePages = manualTocSegments.beforeMarkdown.trim()
+      ? paginateSegment(manualTocSegments.beforeMarkdown, 0, inlineCoverHeight)
+      : [];
+    const afterPages = manualTocSegments.afterMarkdown.trim()
+      ? paginateSegment(manualTocSegments.afterMarkdown, beforePages.length, 0)
+      : [];
+    return {
+      pages: [...beforePages, ...afterPages],
+      paragraphContinuations,
+      paragraphPrefixes,
+      paragraphSuffixes,
+      beforePageCount: beforePages.length,
+      manualMode: true,
+    };
+  }, [markdown, manualTocSegments, fontStack, header.show, header.hideOnCover, footer.show, footer.hideOnCover, hasInlineCover, inlineCoverHeight, style, pageMargins, mermaidHeights, infographicHeights, mathEpoch, imageEpoch, fontEpoch, assetRevision, zoom]);
   const rawContentPages = contentPagination.pages;
 
   // Build TOC page numbers from the same pages rendered below.
   // 目录分页按真实渲染高度自适应测量，目录页数与正文页码保持同步。
+  const manualBeforePageCount = contentPagination.beforePageCount;
+  const manualMode = contentPagination.manualMode;
   const tocHeadings = useMemo(() => hasToc
-    ? extractTocHeadings(rawContentPages, toc.maxDepth, toc.headingNumbering)
-    : [], [rawContentPages, hasToc, toc.maxDepth, toc.headingNumbering]);
+    ? (manualMode
+      ? extractManualTocHeadings(
+          rawContentPages.slice(0, manualBeforePageCount),
+          rawContentPages.slice(manualBeforePageCount),
+          toc.maxDepth,
+          toc.headingNumbering,
+          toc.includeHeadingsBeforeToc === true,
+          toc.numberHeadingsBeforeToc === true,
+        )
+      : extractTocHeadings(rawContentPages, toc.maxDepth, toc.headingNumbering))
+    : [], [rawContentPages, hasToc, toc.maxDepth, toc.headingNumbering, manualMode, manualBeforePageCount, toc.includeHeadingsBeforeToc, toc.numberHeadingsBeforeToc]);
   const tocChunks = useMemo(() => hasToc
     ? paginateTocItemsByDom(tocHeadings, {
         toc,
@@ -505,22 +543,44 @@ export const A4Preview: React.FC<A4PreviewProps> = React.memo(function A4Preview
 
   // 测量得到的是标题项，渲染前需按正文起始页回填页码
   const tocPages: TocItem[][] = useMemo(
-    () => tocChunks.map((chunk) => assignTocPageNumbers(chunk, firstContentPageNum)),
-    [tocChunks, firstContentPageNum],
+    () => tocChunks.map((chunk) => assignTocPageNumbers(chunk, firstContentPageNum, manualMode ? {
+      beforeContentPageCount: manualBeforePageCount,
+      tocPageCount,
+      resetPageNumberAfterToc: toc.resetPageNumberAfterToc === true,
+    } : undefined)),
+    [tocChunks, firstContentPageNum, manualMode, manualBeforePageCount, tocPageCount, toc.resetPageNumberAfterToc],
   );
 
   // Always compute outline headings regardless of whether printed TOC page is enabled.
   // 大纲页码必须复用真实目录页数，否则文档含 h4 标题时会整体偏移。
-  const outlineItems: TocItem[] = useMemo(() => parseTableOfContents(
-    markdown,
-    4,
-    { ...cover, showCover: hasStandaloneCover },
-    hasToc,
-    style.h1PageBreak,
-    rawContentPages,
-    toc.headingNumbering,
-    hasToc ? tocPageCount : 0
-  ), [markdown, cover, hasStandaloneCover, hasToc, style.h1PageBreak, rawContentPages, toc.headingNumbering, tocPageCount]);
+  const outlineItems: TocItem[] = useMemo(() => {
+    if (hasToc && manualMode) {
+      const headings = extractManualTocHeadings(
+        rawContentPages.slice(0, manualBeforePageCount),
+        rawContentPages.slice(manualBeforePageCount),
+        4,
+        toc.headingNumbering,
+        true,
+        toc.numberHeadingsBeforeToc === true,
+      );
+      return assignTocPageNumbers(headings, firstContentPageNum, {
+        beforeContentPageCount: manualBeforePageCount,
+        tocPageCount,
+        resetPageNumberAfterToc: toc.resetPageNumberAfterToc === true,
+      });
+    }
+
+    return parseTableOfContents(
+      markdown,
+      4,
+      { ...cover, showCover: hasStandaloneCover },
+      hasToc,
+      style.h1PageBreak,
+      rawContentPages,
+      toc.headingNumbering,
+      hasToc ? tocPageCount : 0,
+    );
+  }, [markdown, cover, hasStandaloneCover, hasToc, style.h1PageBreak, rawContentPages, toc.headingNumbering, tocPageCount, manualMode, manualBeforePageCount, firstContentPageNum, toc.numberHeadingsBeforeToc, toc.resetPageNumberAfterToc]);
 
   useEffect(() => {
     const headings = containerRef.current?.querySelectorAll<HTMLElement>('.markdown-rendered-body h1, .markdown-rendered-body h2, .markdown-rendered-body h3, .markdown-rendered-body h4');
@@ -697,32 +757,6 @@ export const A4Preview: React.FC<A4PreviewProps> = React.memo(function A4Preview
   // Build Pages Array
   const pages: PageItem[] = [];
   const contentSections = useMemo(() => getPageSections(rawContentPages), [rawContentPages]);
-  let pageCounter = 1;
-
-  // 1. Cover Page
-  if (hasStandaloneCover) {
-    pages.push({
-      type: 'cover',
-      pageNum: pageCounter++,
-      section: { h1: '', h2: '' },
-    });
-  }
-
-  // 2. Table of Contents Pages (Auto-paginated across multiple pages if long)
-  if (hasToc) {
-    tocPages.forEach((chunk, chunkIdx) => {
-      pages.push({
-        type: 'toc',
-        pageNum: pageCounter++,
-        section: { h1: toc.title || '目 录', h2: toc.title || '目 录' },
-        tocChunk: chunk,
-        tocChunkIdx: chunkIdx,
-        totalTocPages: tocPages.length,
-      });
-    });
-  }
-
-  // 3. Markdown Content Pages
   const contentPageItems = useMemo(() => {
     const docCounters = { imgCount: 0, tableCount: 0 };
     const headingCounters = [0, 0, 0, 0];
@@ -731,9 +765,14 @@ export const A4Preview: React.FC<A4PreviewProps> = React.memo(function A4Preview
       if (!trimmed && rawContentPages.length !== 1) return [];
       const preprocessedMd = preprocessMarkdownCaptions((contentPagination.paragraphPrefixes.get(contentPageIndex) ?? '') + (trimmed || pageMd) + (contentPagination.paragraphSuffixes.get(contentPageIndex) ?? ''));
       const rawHtml = marked.parse(preprocessedMd) as string;
+      if (manualMode && contentPageIndex === manualBeforePageCount && toc.numberHeadingsBeforeToc !== true) {
+        headingCounters.fill(0);
+      }
       const numberedHtml = transformMarkdownHeadings(rawHtml, heading => {
         const level = Number(heading.tagName.slice(1));
         if (level > 4) return;
+        const beforeToc = manualMode && contentPageIndex < manualBeforePageCount;
+        if (beforeToc && toc.numberHeadingsBeforeToc !== true) return;
         const prefix = getHeadingText('', level, headingCounters, toc.headingNumbering).trim();
         if (prefix) heading.prepend(`${prefix} `);
       });
@@ -743,8 +782,60 @@ export const A4Preview: React.FC<A4PreviewProps> = React.memo(function A4Preview
         contentPageIndex,
       }];
     });
-  }, [rawContentPages, contentPagination.paragraphContinuations, contentSections, toc.headingNumbering, style, theme.mermaid, assetRevision]);
-  contentPageItems.forEach((item) => pages.push({ type: 'content', pageNum: pageCounter++, ...item }));
+  }, [rawContentPages, contentPagination.paragraphContinuations, contentSections, toc.headingNumbering, toc.numberHeadingsBeforeToc, manualMode, manualBeforePageCount, style, theme.mermaid, assetRevision]);
+
+  let pageCounter = 1;
+  const physicalTotalPages = (hasStandaloneCover ? 1 : 0) + (hasToc ? tocPages.length : 0) + rawContentPages.length;
+
+  if (hasStandaloneCover) {
+    pages.push({ type: 'cover', pageNum: pageCounter++, section: { h1: '', h2: '' } });
+  }
+
+  const appendContentPages = (items: typeof contentPageItems, fromIndex: number, toIndex: number) => {
+    items.slice(fromIndex, toIndex).forEach((item) => {
+      const physicalPageNum = pageCounter++;
+      const isAfterToc = manualMode && item.contentPageIndex >= manualBeforePageCount;
+      const afterIndex = isAfterToc ? item.contentPageIndex - manualBeforePageCount : 0;
+      pages.push({
+        ...item,
+        type: 'content',
+        pageNum: physicalPageNum,
+        displayPageNum: toc.resetPageNumberAfterToc === true && isAfterToc
+          ? afterIndex + 1
+          : physicalPageNum,
+        displayTotalPages: toc.resetPageNumberAfterToc === true && isAfterToc
+          ? rawContentPages.length - manualBeforePageCount
+          : physicalTotalPages,
+      });
+    });
+  };
+
+  if (hasToc && !manualMode) {
+    tocPages.forEach((chunk, chunkIdx) => pages.push({
+      type: 'toc',
+      pageNum: pageCounter++,
+      section: { h1: toc.title || '目 录', h2: toc.title || '目 录' },
+      tocChunk: chunk,
+      tocChunkIdx: chunkIdx,
+      totalTocPages: tocPages.length,
+    }));
+  }
+
+  if (manualMode) appendContentPages(contentPageItems, 0, manualBeforePageCount);
+
+  if (hasToc && manualMode) {
+    tocPages.forEach((chunk, chunkIdx) => pages.push({
+      type: 'toc',
+      pageNum: pageCounter++,
+      section: { h1: toc.title || '目 录', h2: toc.title || '目 录' },
+      tocChunk: chunk,
+      tocChunkIdx: chunkIdx,
+      totalTocPages: tocPages.length,
+    }));
+  }
+
+  if (manualMode) appendContentPages(contentPageItems, manualBeforePageCount, contentPageItems.length);
+  if (!manualMode) contentPageItems.forEach((item) => pages.push({ type: 'content', pageNum: pageCounter++, ...item }));
 
   const totalPages = pages.length;
 
@@ -1264,7 +1355,7 @@ export const A4Preview: React.FC<A4PreviewProps> = React.memo(function A4Preview
 
               {/* Page Footer Bar */}
               {footer.show && (!isCoverPage || !footer.hideOnCover) && (() => {
-                const slots = getFooterSlots(page.pageNum, totalPages, footer, meta, page.section);
+                const slots = getFooterSlots(page.displayPageNum ?? page.pageNum, page.displayTotalPages ?? totalPages, footer, meta, page.section);
                 return (
                   <div
                     data-page-footer

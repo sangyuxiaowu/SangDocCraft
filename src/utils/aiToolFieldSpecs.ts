@@ -251,6 +251,10 @@ export const FOOTER_FIELDS: readonly ScalarFieldSpec[] = [
 
 export const TOC_FIELDS: readonly ScalarFieldSpec[] = [
   { argument: 'show', section: 'toc', kind: 'boolean', description: '是否生成并展示文档目录' },
+  { argument: 'insertionMode', section: 'toc', kind: 'enum', values: ['auto', 'manual'], description: '目录插入方式：auto 自动插入在封面后正文前；manual 在正文中的独立 [TOC] 标记处插入' },
+  { argument: 'includeHeadingsBeforeToc', section: 'toc', kind: 'boolean', description: '手动插入目录时是否提取目录标记前的标题' },
+  { argument: 'numberHeadingsBeforeToc', section: 'toc', kind: 'boolean', description: '手动插入目录时目录标记前的标题是否参与自动编号' },
+  { argument: 'resetPageNumberAfterToc', section: 'toc', kind: 'boolean', description: '手动插入目录时目录后正文页码是否从 1 开始' },
   { argument: 'title', section: 'toc', kind: 'string', description: '目录标题文本 (如 "目 录")' },
   { argument: 'titleCenter', section: 'toc', kind: 'boolean', description: '目录标题是否居中' },
   { argument: 'titleStyle', section: 'toc', kind: 'enum', values: ['underline', 'accent-block', 'badge', 'minimal'], description: '目录标题表达形式' },

@@ -500,6 +500,45 @@ describe('generateStandaloneHtml', () => {
     expect(html).not.toContain('language-mermaid');
   });
 
+  it('places manual TOC output at the marker and removes the marker from HTML', () => {
+    const base = PRESET_THEMES[0];
+    const html = generateStandaloneHtml('# 摘要\n\n[TOC]\n\n# 第一章\n\n正文', {
+      ...base,
+      cover: { ...base.cover, showCover: false },
+      toc: {
+        ...base.toc,
+        show: true,
+        insertionMode: 'manual',
+        includeHeadingsBeforeToc: true,
+        numberHeadingsBeforeToc: false,
+        resetPageNumberAfterToc: true,
+        headingNumbering: 'decimal',
+      },
+    });
+
+    expect(html).not.toContain('[TOC]');
+    const beforeIndex = html.indexOf('摘要');
+    const tocIndex = html.indexOf('class="toc-page"');
+    const chapterIndex = html.indexOf('第一章');
+    expect(tocIndex).toBeGreaterThan(beforeIndex);
+    expect(chapterIndex).toBeGreaterThan(tocIndex);
+  });
+
+  it('keeps manual TOC links aligned when pre-TOC headings are excluded', () => {
+    const base = PRESET_THEMES[0];
+    const html = generateStandaloneHtml('# 摘要\n\n[TOC]\n\n# 第一章\n\n正文', {
+      ...base,
+      cover: { ...base.cover, showCover: false },
+      toc: { ...base.toc, show: true, insertionMode: 'manual', includeHeadingsBeforeToc: false },
+    });
+
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const chapterLink = Array.from(doc.querySelectorAll('.toc-item'))
+      .find((item) => item.textContent?.includes('第一章'));
+    expect(chapterLink?.getAttribute('href')).toBe('#heading-2');
+    expect(doc.querySelector('#heading-2')?.textContent).toContain('第一章');
+  });
+
   it('repaginates the export with the measured Mermaid height', () => {
     const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
       const listHeight = this.querySelectorAll('li').length * 180;

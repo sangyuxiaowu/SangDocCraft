@@ -31,6 +31,53 @@ export function TocTab({ model }: { model: Pick<PanelTabModel, 'theme' | 'isDark
             {showTocSettings && (
               <div className="space-y-3">
                 <div>
+                  <label className={`block text-[10px] font-bold uppercase tracking-widest mb-1 ${labelClass}`}>目录插入方式</label>
+                  <select
+                    value={theme.toc.insertionMode ?? 'auto'}
+                    onChange={(e) => updateToc('insertionMode', e.target.value as TocConfig['insertionMode'])}
+                    className={`w-full rounded px-2.5 py-1.5 ${inputClass}`}
+                  >
+                    <option value="auto">默认位置（封面后、正文前）</option>
+                    <option value="manual">在正文中自行插入</option>
+                  </select>
+                </div>
+
+                {(theme.toc.insertionMode ?? 'auto') === 'manual' && (
+                  <div className={`rounded border p-2.5 space-y-2 ${sectionBorderClass}`}>
+                    <p className={`text-[11px] leading-relaxed ${textSubClass}`}>
+                      请在 Markdown 正文中单独放置 <span className="font-mono">[TOC]</span>；未找到时将继续使用默认目录位置。
+                    </p>
+                    <label className={`flex items-start gap-2 cursor-pointer font-bold text-[11px] ${textSubClass}`}>
+                      <input
+                        type="checkbox"
+                        checked={theme.toc.includeHeadingsBeforeToc === true}
+                        onChange={(e) => updateToc('includeHeadingsBeforeToc', e.target.checked)}
+                        className={`mt-0.5 rounded text-blue-600 ${isDark ? 'bg-[#0A0A0A] border-[#2A2A2A]' : 'bg-white border-slate-300'}`}
+                      />
+                      <span>提取目录前的标题</span>
+                    </label>
+                    <label className={`flex items-start gap-2 cursor-pointer font-bold text-[11px] ${textSubClass}`}>
+                      <input
+                        type="checkbox"
+                        checked={theme.toc.numberHeadingsBeforeToc === true}
+                        onChange={(e) => updateToc('numberHeadingsBeforeToc', e.target.checked)}
+                        className={`mt-0.5 rounded text-blue-600 ${isDark ? 'bg-[#0A0A0A] border-[#2A2A2A]' : 'bg-white border-slate-300'}`}
+                      />
+                      <span>目录前的标题参与自动编号</span>
+                    </label>
+                    <label className={`flex items-start gap-2 cursor-pointer font-bold text-[11px] ${textSubClass}`}>
+                      <input
+                        type="checkbox"
+                        checked={theme.toc.resetPageNumberAfterToc === true}
+                        onChange={(e) => updateToc('resetPageNumberAfterToc', e.target.checked)}
+                        className={`mt-0.5 rounded text-blue-600 ${isDark ? 'bg-[#0A0A0A] border-[#2A2A2A]' : 'bg-white border-slate-300'}`}
+                      />
+                      <span>目录后正文页码从 1 开始</span>
+                    </label>
+                  </div>
+                )}
+
+                <div>
                   <div className="flex items-center justify-between mb-1">
                     <label className={`block text-[10px] font-bold uppercase tracking-widest ${labelClass}`}>目录页标题</label>
                     <label className={`flex items-center gap-1.5 cursor-pointer font-bold text-[11px] ${textSubClass}`}>

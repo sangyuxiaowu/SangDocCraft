@@ -862,6 +862,46 @@ export interface TocHeading {
   text: string;
   level: number;
   contentPageIndex: number;
+  segment?: 'before-toc' | 'after-toc';
+}
+
+export interface ManualTocSegments {
+  hasMarker: boolean;
+  beforeMarkdown: string;
+  afterMarkdown: string;
+  bodyMarkdown: string;
+}
+
+/** 查找顶层独立段落中的第一个 [TOC] 标记，忽略代码围栏、缩进代码和引用中的相同文本。 */
+export function findManualTocMarker(markdown: string): { start: number; end: number } | null {
+  let sourceOffset = 0;
+
+  for (const token of marked.lexer(markdown)) {
+    const raw = token.raw || '';
+    if (token.type === 'paragraph' && /^\s*\[TOC\]\s*$/.test(raw)) {
+      const leadingWhitespace = raw.length - raw.trimStart().length;
+      const markerStart = sourceOffset + leadingWhitespace;
+      const markerEnd = sourceOffset + raw.length - (raw.length - raw.trimEnd().length);
+      return { start: markerStart, end: markerEnd };
+    }
+    sourceOffset += raw.length;
+  }
+
+  return null;
+}
+
+/** 提取第一个独立的 [TOC] 标记，并将标记移出正文供各导出链路共用。 */
+export function splitManualTocMarkdown(markdown: string): ManualTocSegments {
+  const normalizedMarkdown = markdown.replace(/\r\n?/g, '\n');
+  const marker = findManualTocMarker(normalizedMarkdown);
+  if (!marker) {
+    return { hasMarker: false, beforeMarkdown: normalizedMarkdown, afterMarkdown: '', bodyMarkdown: normalizedMarkdown };
+  }
+
+  const beforeMarkdown = normalizedMarkdown.slice(0, marker.start).trimEnd();
+  const afterMarkdown = normalizedMarkdown.slice(marker.end).trimStart();
+  const bodyMarkdown = (beforeMarkdown + (afterMarkdown ? `\n\n${afterMarkdown}` : '')).trim();
+  return { hasMarker: true, beforeMarkdown, afterMarkdown, bodyMarkdown };
 }
 
 /** 解析各级标题（不含页码）；页码需在目录页数确定后再统一赋值 */
@@ -897,6 +937,55 @@ export function extractTocHeadings(
   return headings;
 }
 
+/** 手动目录模式：按目录前后分别提取标题，并可选控制前置标题是否参与编号。 */
+export function extractManualTocHeadings(
+  beforePages: string[],
+  afterPages: string[],
+  maxDepth: number = 3,
+  headingNumbering: TocConfig['headingNumbering'] = 'none',
+  includeHeadingsBeforeToc: boolean = false,
+  numberHeadingsBeforeToc: boolean = false,
+): TocHeading[] {
+  const counters = [0, 0, 0, 0];
+  const headings: TocHeading[] = [];
+  let anchorIndex = 0;
+
+  const addSegment = (pages: string[], segment: 'before-toc' | 'after-toc') => {
+    const includeSegment = segment === 'after-toc' || includeHeadingsBeforeToc;
+
+    pages.forEach((pageMd, pageIndex) => {
+      let tokens: any[] = [];
+      try {
+        tokens = marked.lexer(pageMd);
+      } catch {
+        tokens = [];
+      }
+
+      tokens.forEach((token) => {
+        if (token.type !== 'heading' || token.depth > maxDepth) return;
+        // 锚点编号覆盖目录前后全部标题，未收录的目录前标题也要占位，保证 id 与正文渲染一致。
+        const id = `heading-${++anchorIndex}`;
+        if (!includeSegment) return;
+        const shouldNumber = segment === 'after-toc' || numberHeadingsBeforeToc;
+        headings.push({
+          id,
+          text: shouldNumber
+            ? getHeadingText(token.text, token.depth, counters, headingNumbering)
+            : token.text,
+          level: token.depth,
+          contentPageIndex: segment === 'before-toc' ? pageIndex : beforePages.length + pageIndex,
+          segment,
+        });
+      });
+    });
+  };
+
+  addSegment(beforePages, 'before-toc');
+  if (!numberHeadingsBeforeToc) counters.fill(0);
+  addSegment(afterPages, 'after-toc');
+  return headings;
+}
+
 export interface TocPaginationOptions {
   toc: TocConfig;
   style: StyleConfig;
@@ -908,13 +997,37 @@ export interface TocPaginationOptions {
 }
 
 /** 依据正文起始页码为标题项回填页码 */
-export function assignTocPageNumbers(headings: TocHeading[], firstContentPageNum: number): TocItem[] {
-  return headings.map((heading) => ({
-    id: heading.id,
-    text: heading.text,
-    level: heading.level,
-    pageNumber: firstContentPageNum + heading.contentPageIndex,
-  }));
+export function assignTocPageNumbers(headings: TocHeading[], firstContentPageNum: number, options?: {
+  beforeContentPageCount?: number;
+  tocPageCount?: number;
+  resetPageNumberAfterToc?: boolean;
+}): TocItem[] {
+  const beforeCount = options?.beforeContentPageCount ?? 0;
+  const tocCount = options?.tocPageCount ?? 0;
+  const resetAfterToc = options?.resetPageNumberAfterToc === true;
+  // firstContentPageNum 已包含目录页数；手动目录模式下正文可能位于目录之前，需回退到封面之后的第一页。
+  const contentBasePageNum = firstContentPageNum - tocCount;
+
+  return headings.map((heading) => {
+    let pageNumber: number;
+    if (heading.segment === 'before-toc') {
+      pageNumber = contentBasePageNum + heading.contentPageIndex;
+    } else if (heading.segment === 'after-toc') {
+      const afterIndex = heading.contentPageIndex - beforeCount;
+      pageNumber = resetAfterToc
+        ? 1 + afterIndex
+        : firstContentPageNum + heading.contentPageIndex;
+    } else {
+      pageNumber = firstContentPageNum + heading.contentPageIndex;
+    }
+
+    return {
+      id: heading.id,
+      text: heading.text,
+      level: heading.level,
+      pageNumber,
+    };
+  });
 }
 
 function escapeHtmlText(value: string): string {

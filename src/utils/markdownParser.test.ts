@@ -5,6 +5,8 @@ import { getPageBreakInsertion, splitExplicitPages } from './pageBreaks';
 import { PRESET_THEMES } from '../data/presetThemes';
 import { DEFAULT_DOCUMENT_META } from '../data/defaultDocumentMeta';
 import {
+  assignTocPageNumbers,
+  extractManualTocHeadings,
   formatPageNumber,
   getFooterSlots,
   getHeadingText,
@@ -17,9 +19,74 @@ import {
   postProcessRenderedHtml,
   rememberImageDimensions,
   splitContentByPages,
+  splitManualTocMarkdown,
 } from './markdownParser';
 
 const theme = PRESET_THEMES[0];
+
+describe('manual TOC placement', () => {
+  it('splits the document at a standalone TOC marker', () => {
+    const segments = splitManualTocMarkdown('# 摘要\n\n[TOC]\n\n# 第一章\n\n正文');
+    expect(segments.hasMarker).toBe(true);
+    expect(segments.beforeMarkdown).toBe('# 摘要');
+    expect(segments.afterMarkdown).toBe('# 第一章\n\n正文');
+    expect(segments.bodyMarkdown).not.toContain('[TOC]');
+  });
+
+  it('normalizes CRLF before splitting at a standalone TOC marker', () => {
+    const segments = splitManualTocMarkdown('# 摘要\r\n\r\n[TOC]\r\n\r\n# 第一章\r\n\r\n正文');
+    expect(segments.hasMarker).toBe(true);
+    expect(segments.beforeMarkdown).toBe('# 摘要');
+    expect(segments.afterMarkdown).toBe('# 第一章\n\n正文');
+    expect(segments.beforeMarkdown).not.toContain('[TOC]');
+    expect(segments.afterMarkdown).not.toContain('[TOC]');
+  });
+
+  it('optionally includes and numbers headings before the TOC', () => {
+    const beforePages = ['# 摘要'];
+    const afterPages = ['# 第一章', '## 第一节'];
+
+    const included = extractManualTocHeadings(beforePages, afterPages, 3, 'decimal', true, true);
+    expect(included.map((item) => item.text)).toEqual(['1. 摘要', '2. 第一章', '2.1. 第一节']);
+
+    const excluded = extractManualTocHeadings(beforePages, afterPages, 3, 'decimal', false, false);
+    expect(excluded.map((item) => item.text)).toEqual(['1. 第一章', '1.1. 第一节']);
+  });
+
+  it('ignores TOC marker text inside code fences and blockquotes', () => {
+    const source = '```markdown\n[TOC]\n```\n\n> [TOC]\n\n# 正文章节';
+    expect(splitManualTocMarkdown(source).hasMarker).toBe(false);
+  });
+
+  it('recognizes a standalone top-level marker outside code and blockquotes', () => {
+    const source = '```markdown\n[TOC]\n```\n\n[TOC]\n\n# 正文章节';
+    const segments = splitManualTocMarkdown(source);
+    expect(segments.hasMarker).toBe(true);
+    expect(segments.beforeMarkdown).toBe('```markdown\n[TOC]\n```');
+    expect(segments.afterMarkdown).toBe('# 正文章节');
+  });
+
+  it('falls back to the default mode when the marker is missing', () => {
+    const segments = splitManualTocMarkdown('# 正文章节');
+    expect(segments.hasMarker).toBe(false);
+    expect(segments.bodyMarkdown).toBe('# 正文章节');
+  });
+
+  it('keeps excluded pre-TOC headings in the anchor sequence', () => {
+    const excluded = extractManualTocHeadings(['# 摘要'], ['# 第一章'], 3, 'decimal', false, false);
+    expect(excluded.map((item) => item.id)).toEqual(['heading-2']);
+  });
+
+  it('assigns manual TOC page numbers from the real physical pages', () => {
+    const included = extractManualTocHeadings(['# 摘要'], ['# 第一章'], 3, 'decimal', true, false);
+    const options = { beforeContentPageCount: 1, tocPageCount: 1 };
+
+    expect(assignTocPageNumbers(included, 2, { ...options, resetPageNumberAfterToc: false })
+      .map((item) => item.pageNumber)).toEqual([1, 3]);
+    expect(assignTocPageNumbers(included, 2, { ...options, resetPageNumberAfterToc: true })
+      .map((item) => item.pageNumber)).toEqual([1, 1]);
+  });
+});
 
 describe('Markdown blockquotes', () => {
   it.each(['**加粗** 这样', '**加粗**这样', '前文**加粗**后文', '__加粗__这样'])(
