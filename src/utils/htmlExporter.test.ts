@@ -95,7 +95,7 @@ describe('generateStandaloneHtml', () => {
 
   it('exports all four document color variables including a default image border', () => {
     const base = PRESET_THEMES[0];
-    const colors = { primaryColor: '#112233', accentColor: '#445566', textColor: '#778899', imageConfig: { ...base.style.imageConfig, borderColor: '#aabbcc' } };
+    const colors = { primaryColor: '#112233', accentColor: '#445566', textColor: '#778899', imageConfig: { ...base.style.imageConfig!, borderColor: '#aabbcc' } };
     const source = '<section data-sdc-html>\n<style>p{color:var(--text-color);border:1px solid var(--img-border-color)}</style>\n<p>Text</p>\n</section>';
     const html = generateStandaloneHtml(source, { ...base, style: { ...base.style, ...colors } });
     for (const [property, value] of [['primary', '#112233'], ['accent', '#445566'], ['text', '#778899'], ['img-border', '#aabbcc']]) {
@@ -469,7 +469,7 @@ describe('generateStandaloneHtml', () => {
       ...base,
       cover: { ...base.cover, showCover: false },
       toc: { ...base.toc, show: false },
-      style: { ...base.style, watermark: { ...base.style.watermark, show: true, layout: 'repeat', type: 'text' } },
+      style: { ...base.style, watermark: { ...base.style.watermark!, show: true, layout: 'repeat', type: 'text' } },
     });
     expect(textHtml).toMatch(/<text\s+x="\d+(?:\.\d+)?"\s+y="\d+(?:\.\d+)?"/);
     expect(textHtml).not.toContain('x="50%"');

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { getRegisteredThemes } from '../themes/themeRegistry';
 import { DEFAULT_DOCUMENT_META } from '../data/defaultDocumentMeta';
+import type { DocumentHistoryEntry } from '../types';
 import { appendUniqueHistory, createHistoryEntry } from './documentHistory';
 
 describe('document history', () => {
@@ -14,6 +15,6 @@ describe('document history', () => {
   it('keeps the newest snapshots within the limit', async () => {
     const theme = getRegisteredThemes()[0];
     const entries = await Promise.all(['a', 'b', 'c'].map((text) => createHistoryEntry(text, DEFAULT_DOCUMENT_META, theme, 'idle')));
-    expect(entries.reduce((history, entry) => appendUniqueHistory(history, entry, 2), [])).toEqual(entries.slice(1));
+    expect(entries.reduce<DocumentHistoryEntry[]>((history, entry) => appendUniqueHistory(history, entry, 2), [])).toEqual(entries.slice(1));
   });
 });

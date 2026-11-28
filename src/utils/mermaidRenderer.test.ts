@@ -210,7 +210,7 @@ describe('mermaidRenderer', () => {
     // Test getMermaidConfig
     expect(getMermaidConfig(null).theme).toBe('neutral');
     expect(getMermaidConfig({ mermaid: { theme: 'forest' } }).theme).toBe('forest');
-    expect(getMermaidConfig({ mermaid: { theme: 'custom', customColors: { primaryColor: '#123456' } as any } }).customColors.primaryColor).toBe('#123456');
+    expect(getMermaidConfig({ mermaid: { theme: 'custom', customColors: { primaryColor: '#123456' } as any } }).customColors?.primaryColor).toBe('#123456');
   });
 
   it('injects init directive with theme and customColors and preserves YAML frontmatter', async () => {

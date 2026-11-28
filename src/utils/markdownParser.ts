@@ -22,6 +22,7 @@ import { parseImageDimensions } from './imageDimensions';
 import { getMathRanges, registerMathExtensions } from './mathRenderer';
 import { isInfographicLang, parseInfographicFenceOptions } from './infographicRenderer';
 import { isMermaidLang, parseMermaidFenceOptions, resolveMermaidTheme, getMermaidConfig, DEFAULT_MERMAID_CUSTOM_COLORS } from './mermaidRenderer';
+import type { MermaidFenceOptions } from './mermaidRenderer';
 import type { MermaidConfig } from '../types';
 
 // 公式（$...$ / $$...$$）作为 marked 扩展全局注册：预览、独立 HTML 导出、DOCX 导出共用
@@ -69,7 +70,7 @@ function registerAdjacentStrongExtension(): void {
         }
       },
       renderer(token) {
-        return `<strong>${this.parser.parseInline(token.tokens)}</strong>`;
+        return `<strong>${this.parser.parseInline(token.tokens ?? [])}</strong>`;
       },
     }],
   });
@@ -1574,7 +1575,7 @@ export function postProcessRenderedHtml(
   const mermaidProcessed = html.replace(
     /<pre><code([^>]*?class=["'][^"']*language-mermaid[^"']*["'][^>]*)>([\s\S]*?)<\/code><\/pre>/gi,
     (_match, attrs, codeContent) => {
-      let options = null;
+      let options: MermaidFenceOptions | null = null;
       const dataOptMatch = attrs.match(/data-mermaid-options=["']([^"']*)["']/i);
       if (dataOptMatch) {
         try {

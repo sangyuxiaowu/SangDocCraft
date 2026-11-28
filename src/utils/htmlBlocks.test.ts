@@ -89,7 +89,7 @@ describe('print HTML blocks', () => {
     const base = PRESET_THEMES[0].style;
     try {
       paginateContentByDom('<section data-sdc-html><p>Text</p></section>', {
-        style: { ...base, primaryColor: '#112233', accentColor: '#445566', textColor: '#778899', imageConfig: { ...base.imageConfig, borderColor: '#aabbcc' } },
+        style: { ...base, primaryColor: '#112233', accentColor: '#445566', textColor: '#778899', imageConfig: { ...base.imageConfig!, borderColor: '#aabbcc' } },
       });
       expect(measured.length).toBeGreaterThan(0);
       expect(measured.every(colors => colors.join(',') === '#112233,#445566,#778899,#aabbcc')).toBe(true);

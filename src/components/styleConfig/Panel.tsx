@@ -135,6 +135,7 @@ export const StyleConfigPanel: React.FC<StyleConfigPanelProps> = ({
         ...theme.pageLayout,
         ...updates,
         margins: { top: 20, right: 15, bottom: 20, left: 15, ...theme.pageLayout?.margins, ...updates.margins },
+        showSafeMarginGuides: updates.showSafeMarginGuides ?? theme.pageLayout?.showSafeMarginGuides ?? false,
       },
     });
   };
