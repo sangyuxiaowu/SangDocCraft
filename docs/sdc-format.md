@@ -17,7 +17,7 @@ theme.json         当前文档视觉主题，不包含文档业务元数据
 images.json        图片名称、描述、类型、大小、SHA-256 与作用域
 settings.json      文档级设置
 history.json       可选编辑历史，保存正文、文档元数据与主题快照
-chats.json         可选 AI 对话记录
+chats.json         旧版 AI 对话记录，仅保留兼容读取
 images/            按内容哈希 ID 存放的图片二进制
 ai/chats.json      SangAIKit 会话快照与对话图片索引
 ai/images/         按会话和图片 ID 存放的对话图片二进制
@@ -25,7 +25,50 @@ ai/images/         按会话和图片 ID 存放的对话图片二进制
 
 图片 ID 通常由 SHA-256 摘要生成。相同作用域和 ID 的记录只保留一份；不同图片引用即使内容相同也会保留各自的元数据。同一 ID 和类型使用同一份二进制，内容冲突时拒绝打包。
 
-新版 AI 对话和附件随文档保存，恢复草稿可缓存在本机 IndexedDB。模型配置与加密密钥由 SangAIKit 单独管理，不写入文档；旧版 `chats.json` 不转换为新版会话。
+## AI 对话数据
+
+`ai/chats.json` 保存 SangAIKit 的会话快照和对话图片索引：
+
+```json
+{
+  "snapshot": {
+    "sessions": [],
+    "activeSessionId": ""
+  },
+  "images": [
+    { "sessionId": "…", "imageId": "…", "type": "image/webp" }
+  ]
+}
+```
+
+- `snapshot` 包含会话、消息、工具调用记录和当前活跃会话；没有对话时可以为 `null`。
+- `images` 只保存对话图片的元数据，二进制写入 `ai/images/<sessionId>/<imageId>`。
+- 模型端点、API Key、生图模型、SKILL 和快捷短语保存在本机 IndexedDB，不写入文档，因此换设备打开文档后仍需要重新配置。
+- 旧版 `chats.json` 仅为兼容读取保留，不会转换为新版会话。
+- 对话和图片在 `.sdc` 中没有额外加密。分享文档前请检查会话中是否包含敏感提示词、正文片段或图片附件。
+
+## 目录配置
+
+`theme.json` 的 `toc` 保存目录设置，与插入位置相关的可选字段：
+
+```json
+{
+  "toc": {
+    "show": true,
+    "insertionMode": "manual",
+    "includeHeadingsBeforeToc": false,
+    "numberHeadingsBeforeToc": false,
+    "resetPageNumberAfterToc": false
+  }
+}
+```
+
+- `insertionMode`：`auto` 表示封面后、正文前；`manual` 表示在正文中的独立 `[TOC]` 标记处插入。旧文档没有该字段时按 `auto` 处理。
+- `includeHeadingsBeforeToc`：手动模式下是否把 `[TOC]` 之前的标题收录进目录。
+- `numberHeadingsBeforeToc`：手动模式下 `[TOC]` 之前的标题是否参与自动编号。
+- `resetPageNumberAfterToc`：手动模式下目录后的正文页码是否从 1 开始。
+
+`[TOC]` 标记保留在 `document.md` 中，由预览和导出链路在渲染时识别并移除。手动模式未找到标记时会回退到默认目录位置。具体行为见 [目录指南](toc-guide.md)。
 
 ## Mermaid 图表
 
