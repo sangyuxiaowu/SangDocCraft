@@ -204,4 +204,32 @@ describe('SangDocCraft document package', () => {
     const unpacked = await unpackSangDocument(zipSync(files));
     expect(unpacked.settings).toEqual({ historyEnabled: false, historyIdleMinutes: 10 });
   });
+
+  it('rejects packages with too many entries before inflating them all', async () => {
+    const files: Record<string, Uint8Array> = {};
+    for (let index = 0; index < 5001; index += 1) files[`entries/${index}.json`] = strToU8('{}');
+    await expect(unpackSangDocument(zipSync(files))).rejects.toThrow('文档包体积异常');
+  });
+
+  it('rejects a tampered entry whose declared size exceeds the unpacking limit', async () => {
+    const header = strToU8(JSON.stringify({
+      format: 'SangDocCraft',
+      formatVersion: SANG_DOCUMENT_FORMAT_VERSION,
+      documentId: 'doc-huge',
+      title: '炸弹',
+      createdAt: '2026-09-15T00:00:00.000Z',
+      modifiedAt: '2026-09-15T00:00:00.000Z',
+    }));
+    const archive = zipSync({ 'manifest.json': header, 'document.md': strToU8('# x') });
+    // 直接改写中央目录与本地文件头里的解压后大小字段，模拟伪造大包的压缩炸弹。
+    const bytes = new Uint8Array(archive);
+    const view = new DataView(bytes.buffer);
+    for (let offset = 0; offset < bytes.length - 4; offset += 1) {
+      if (view.getUint32(offset, true) === 0x02014b50 || view.getUint32(offset, true) === 0x04034b50) {
+        const sizeOffset = offset + (view.getUint32(offset, true) === 0x02014b50 ? 24 : 22);
+        view.setUint32(sizeOffset, 600 * 1024 * 1024, true);
+      }
+    }
+    await expect(unpackSangDocument(bytes)).rejects.toThrow('文档包体积异常');
+  });
 });

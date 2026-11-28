@@ -1,4 +1,4 @@
-import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { strFromU8, strToU8, Unzip, UnzipInflate, zipSync } from 'fflate';
 import type {
   DocumentAsset,
   DocumentAssetMetadata,
@@ -15,6 +15,12 @@ import { CURRENT_DOCUMENT_FORMAT_VERSION, migrateDocumentData } from './document
 export const SANG_DOCUMENT_EXTENSION = 'sdc';
 export const SANG_DOCUMENT_MIME_TYPE = 'application/vnd.sangdoccraft.document+zip';
 export const SANG_DOCUMENT_FORMAT_VERSION = CURRENT_DOCUMENT_FORMAT_VERSION;
+
+/** 解包护栏：正常 .sdc 只有几十 MB，超过阈值基本是损坏包或压缩炸弹。 */
+const MAX_PACKAGE_ENTRIES = 5000;
+const MAX_UNPACKED_BYTES = 512 * 1024 * 1024;
+const PACKAGE_TOO_LARGE_MESSAGE = '文档包体积异常，可能已损坏；请重新导出后再试';
+const PACKAGE_UNREADABLE_MESSAGE = '无法读取文档包，请确认文件是有效的 .sdc 文件';
 
 interface DocumentManifest {
   format: 'SangDocCraft';
@@ -36,6 +42,85 @@ function aiImagePath(image: AiImageMetadata): string {
     throw new Error('无效的 AI 对话图片 ID');
   }
   return `ai/images/${image.sessionId}/${image.imageId}`;
+}
+
+function concatChunks(chunks: Uint8Array[], size: number): Uint8Array {
+  if (chunks.length === 1) return chunks[0];
+  const output = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    output.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return output;
+}
+
+/**
+ * 流式解包：`unzipSync` 会先把所有条目解压完再返回，压缩炸弹可以在此之前吃满内存。
+ * 这里改走 `Unzip` 的逐文件回调，用中央目录里的 `originalSize` 在解压前判体积，
+ * 并在写入过程中再次累计校验，任何一项超限立即 reject。
+ */
+function unzipWithLimits(data: Uint8Array): Promise<Record<string, Uint8Array>> {
+  return new Promise((resolve, reject) => {
+    const files: Record<string, Uint8Array> = {};
+    let entryCount = 0;
+    let declaredBytes = 0;
+    let failure: Error | null = null;
+    const fail = (error: Error) => {
+      if (failure) return;
+      failure = error;
+      reject(error);
+    };
+
+    const unzip = new Unzip();
+    unzip.register(UnzipInflate);
+    unzip.onfile = (file) => {
+      if (failure) return;
+      entryCount += 1;
+      declaredBytes += file.originalSize ?? 0;
+      if (entryCount > MAX_PACKAGE_ENTRIES || declaredBytes > MAX_UNPACKED_BYTES) {
+        fail(new Error(PACKAGE_TOO_LARGE_MESSAGE));
+        return;
+      }
+
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      file.ondata = (error, chunk, final) => {
+        if (failure) return;
+        if (error) {
+          fail(new Error(PACKAGE_UNREADABLE_MESSAGE));
+          return;
+        }
+        chunks.push(chunk);
+        size += chunk.length;
+        if (size > MAX_UNPACKED_BYTES) {
+          fail(new Error(PACKAGE_TOO_LARGE_MESSAGE));
+          return;
+        }
+        if (final) files[file.name] = concatChunks(chunks, size);
+      };
+      file.start();
+    };
+
+    try {
+      // 一次 push 整个缓冲区时 fflate 会递归消费连续条目，条目过多会直接栈溢出；
+      // 分块喂入可以把递归深度限制在单块内的条目数，同时让体积护栏能尽早中断。
+      const chunkSize = 64 * 1024;
+      if (data.length === 0) unzip.push(data, true);
+      for (let offset = 0; offset < data.length && !failure; offset += chunkSize) {
+        const end = Math.min(offset + chunkSize, data.length);
+        unzip.push(data.subarray(offset, end), end >= data.length);
+      }
+    } catch {
+      fail(new Error(PACKAGE_UNREADABLE_MESSAGE));
+    }
+    if (failure) return;
+    if (Object.keys(files).length === 0) {
+      fail(new Error(PACKAGE_UNREADABLE_MESSAGE));
+      return;
+    }
+    resolve(files);
+  });
 }
 
 function parseJson<T>(files: Record<string, Uint8Array>, path: string): T {
@@ -135,19 +220,7 @@ export function packSangDocument(document: SangDocument): Uint8Array {
 }
 
 export async function unpackSangDocument(data: Uint8Array): Promise<SangDocument> {
-  let files: Record<string, Uint8Array>;
-  try {
-    files = unzipSync(data);
-  } catch {
-    throw new Error('无法读取文档包，请确认文件是有效的 .sdc 文件');
-  }
-  // 基础规模护栏：避免构造包在解压后把内存打满（.sdc 正常不超过数十 MB）
-  const entryCount = Object.keys(files).length;
-  let totalBytes = 0;
-  for (const key of Object.keys(files)) totalBytes += files[key]?.byteLength ?? 0;
-  if (entryCount > 5000 || totalBytes > 512 * 1024 * 1024) {
-    throw new Error('文档包体积异常，可能已损坏；请重新导出后再试');
-  }
+  const files = await unzipWithLimits(data);
   const manifest = parseJson<DocumentManifest>(files, 'manifest.json');
   if (manifest.format !== 'SangDocCraft' || manifest.formatVersion < 1 || manifest.formatVersion > SANG_DOCUMENT_FORMAT_VERSION) {
     throw new Error(`不支持的 SangDocCraft 文档版本: ${manifest.formatVersion}`);
