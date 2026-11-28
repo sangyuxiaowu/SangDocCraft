@@ -75,7 +75,7 @@ describe('PWA updates', () => {
     expect(updateListener).toHaveBeenCalledOnce();
     expect(waiting.postMessage).not.toHaveBeenCalled();
 
-    requestPwaUpdate(waiting);
+    requestPwaUpdate(waiting as unknown as ServiceWorker);
     expect(waiting.postMessage).toHaveBeenCalledWith({ type: 'SKIP_WAITING' });
     expect(windowMock.location.reload).not.toHaveBeenCalled();
     serviceWorker.dispatchEvent(new Event('controllerchange'));
