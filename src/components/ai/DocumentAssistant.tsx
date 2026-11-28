@@ -228,7 +228,7 @@ export function DocumentAssistant({ open, onOpenChange, documentId, toolContext,
   return <AiAssistant
     assistant={{ ...assistant, loading: assistant.loading || configLoading, loadError: assistant.loadError || configError, keyError, reloadConfig }}
     floating={floating} language="zh" theme={isDark ? 'dark' : 'light'} open={open} onOpenChange={onOpenChange}
-    title="AI 助手" emptyTitle="AI 助手" emptyDescription="与助手一起编辑文档。"
+    title="AI 助手" emptyTitle="AI 助手" emptyDescription="与助手一起编辑文档"
     quickSnippets={config.quickSnippets ?? []} features={documentAiFeatures} active={{ model: active.model }} toolLabels={toolLabels}
     imageToolsEnabled={imageModels.length > 0} maxImageAttachments={Math.max(4, ...imageModels.map(model => model.maxReferenceImages ?? 1))}
     loadImage={(sessionId, imageId) => memory.images.loadImage(sessionId, imageId)} createImageUpload={createImageUpload}

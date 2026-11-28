@@ -285,7 +285,10 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                       }`}
                     >
                       <SaveAll className="w-4 h-4 text-blue-500 shrink-0" />
-                      <span>另存为 .sdc 文档</span>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-semibold">另存为 .sdc 文档</div>
+                        <div className={`text-[10px] truncate ${isDark ? 'text-zinc-500' : 'text-slate-400'}`}>保存当前文档为新的本地排版工程包</div>
+                      </div>
                     </button>
                   )}
 
