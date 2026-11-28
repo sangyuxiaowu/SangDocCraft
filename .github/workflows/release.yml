@@ -30,6 +30,9 @@ jobs:
         with:
           node-version: 20
 
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
@@ -49,7 +52,7 @@ jobs:
             libssl-dev
 
       - name: Install dependencies
-        run: npm install
+        run: bun install --frozen-lockfile
 
       - name: Sync Tauri version
         run: node scripts/sync-tauri-version.cjs
@@ -84,11 +87,14 @@ jobs:
         with:
           node-version: 20
 
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
       - name: Build and package CLI
         working-directory: cli
         run: |
-          npm install
-          npm run build
+          bun install --frozen-lockfile
+          bun run build
           mkdir sdc-authoring
           cp -R dist/. sdc-authoring/
           zip -qr sdc-authoring.zip sdc-authoring
