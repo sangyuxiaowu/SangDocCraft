@@ -129,6 +129,24 @@ function getSuggestedFileName(document: Pick<SangDocument, 'title'>): string {
   return `${document.title.replace(/[<>:"/\\|?*]+/g, '-').trim() || '未命名文档'}.sdc`;
 }
 
+/**
+ * Tauri 的 IPC 只有在整个 payload 是 ArrayBuffer/类型数组时才走二进制通道；
+ * 参数对象里的 Uint8Array 会被 `Array.from` 展开成数字数组（20MB 文档要传几千万个数字）。
+ * 因此把 path/suggestedName 放进 4 字节长度头 + UTF-8 JSON，后面紧跟包体。
+ */
+export function buildNativeSavePayload(
+  path: string | undefined,
+  suggestedName: string,
+  bytes: Uint8Array,
+): Uint8Array {
+  const header = new TextEncoder().encode(JSON.stringify({ path: path ?? null, suggestedName }));
+  const payload = new Uint8Array(4 + header.byteLength + bytes.byteLength);
+  new DataView(payload.buffer).setUint32(0, header.byteLength, false);
+  payload.set(header, 4);
+  payload.set(bytes, 4 + header.byteLength);
+  return payload;
+}
+
 export function downloadSangDocument(sangDocument: SangDocument): void {
   const data = packSangDocument(sangDocument);
   const fileName = getSuggestedFileName(sangDocument);
@@ -147,7 +165,6 @@ export async function saveSangDocument(document: SangDocument, path?: string): P
   if (!isTauriEnvironment()) return undefined;
   const bytes = packSangDocument(document);
   const suggestedName = getSuggestedFileName(document);
-  return (await invoke<string | null>('save_sdc_document', {
-    request: { path, suggestedName, bytes: Array.from(bytes) },
-  })) || undefined;
+  const payload = buildNativeSavePayload(path, suggestedName, bytes);
+  return (await invoke<string | null>('save_sdc_document', payload)) || undefined;
 }

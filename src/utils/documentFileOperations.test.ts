@@ -18,7 +18,7 @@ vi.mock('./documentPackage', async (importOriginal) => ({
   packSangDocument,
 }));
 
-import { downloadSangDocument, ensureFilePermission, getDocumentSaveErrorMessage, openSangDocument, openSangDocumentByPath, pickBrowserDocumentFile, pickBrowserSaveFile, readSangDocumentFile, readStartupDocument, saveSangDocument, writeBrowserDocument } from './documentFileOperations';
+import { buildNativeSavePayload, downloadSangDocument, ensureFilePermission, getDocumentSaveErrorMessage, openSangDocument, openSangDocumentByPath, pickBrowserDocumentFile, pickBrowserSaveFile, readSangDocumentFile, readStartupDocument, saveSangDocument, writeBrowserDocument } from './documentFileOperations';
 import type { DocumentFileHandle } from './browserDocumentStore';
 import { getRegisteredThemes } from '../themes/themeRegistry';
 import { DEFAULT_DOCUMENT_META } from '../data/defaultDocumentMeta';
@@ -171,5 +171,30 @@ describe('document file operations', () => {
     click.mockRestore();
     createObjectURL.mockRestore();
     revokeObjectURL.mockRestore();
+  });
+
+  it('sends the native save request as a binary payload with metadata header', async () => {
+    isTauriEnvironment.mockReturnValue(true);
+    packSangDocument.mockReturnValue(new Uint8Array([7, 8, 9]));
+    invoke.mockResolvedValue('E:\\docs\\测试.sdc');
+
+    await expect(saveSangDocument(createDocument(), 'E:\\docs\\测试.sdc')).resolves.toBe('E:\\docs\\测试.sdc');
+
+    const [command, payload] = invoke.mock.calls.at(-1) ?? [];
+    expect(command).toBe('save_sdc_document');
+    expect(payload).toBeInstanceOf(Uint8Array);
+    const bytes = payload as Uint8Array;
+    const headerLength = new DataView(bytes.buffer).getUint32(0, false);
+    const meta = JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + headerLength)));
+    expect(meta).toEqual({ path: 'E:\\docs\\测试.sdc', suggestedName: '测试文档.sdc' });
+    expect(Array.from(bytes.subarray(4 + headerLength))).toEqual([7, 8, 9]);
+  });
+
+  it('keeps the metadata header sized for UTF-8 paths instead of UTF-16 code units', () => {
+    const payload = buildNativeSavePayload('E:\\文档\\a.sdc', '测试文档.sdc', new Uint8Array([1]));
+    const headerLength = new DataView(payload.buffer).getUint32(0, false);
+    const header = new TextDecoder().decode(payload.subarray(4, 4 + headerLength));
+    expect(JSON.parse(header).path).toBe('E:\\文档\\a.sdc');
+    expect(headerLength).toBe(new TextEncoder().encode(header).length);
   });
 });

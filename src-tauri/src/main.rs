@@ -19,10 +19,27 @@ struct NativeDocumentFile {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SaveDocumentRequest {
+struct SaveDocumentMeta {
     path: Option<String>,
     suggested_name: String,
-    bytes: Vec<u8>,
+}
+
+/// 前端把元信息放在 4 字节大端长度头 + UTF-8 JSON 里，后面紧跟 .sdc 包体，
+/// 这样整个 IPC 载荷可以是二进制，避免把 20MB 文档展开成几千万个 JSON 数字。
+fn split_save_payload(payload: &[u8]) -> Result<(SaveDocumentMeta, &[u8]), String> {
+    if payload.len() < 4 {
+        return Err("保存请求缺少数据头".to_string());
+    }
+    let header_len = u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]) as usize;
+    let body_start = 4usize
+        .checked_add(header_len)
+        .ok_or_else(|| "保存请求数据头长度非法".to_string())?;
+    if body_start > payload.len() {
+        return Err("保存请求数据头长度非法".to_string());
+    }
+    let meta: SaveDocumentMeta = serde_json::from_slice(&payload[4..body_start])
+        .map_err(|error| format!("保存请求元信息无效: {error}"))?;
+    Ok((meta, &payload[body_start..]))
 }
 
 fn read_document_file(path: std::path::PathBuf) -> Result<NativeDocumentFile, String> {
@@ -52,18 +69,30 @@ async fn open_sdc_document_by_path(path: String) -> Result<Option<NativeDocument
 }
 
 #[tauri::command]
-async fn save_sdc_document(request: SaveDocumentRequest) -> Result<Option<String>, DocumentSaveError> {
-    let path = if let Some(path) = request.path {
+async fn save_sdc_document(request: tauri::ipc::Request<'_>) -> Result<Option<String>, DocumentSaveError> {
+    let tauri::ipc::InvokeBody::Raw(payload) = request.body() else {
+        return Err(DocumentSaveError {
+            code: "invalid_payload",
+            message: "保存请求必须使用二进制载荷".to_string(),
+            path: String::new(),
+        });
+    };
+    let (meta, bytes) = split_save_payload(payload).map_err(|message| DocumentSaveError {
+        code: "invalid_payload",
+        message,
+        path: String::new(),
+    })?;
+    let path = if let Some(path) = meta.path {
         std::path::PathBuf::from(path)
     } else {
         let Some(handle) = rfd::AsyncFileDialog::new()
             .add_filter("SangDocCraft 文档", &["sdc"])
-            .set_file_name(&request.suggested_name)
+            .set_file_name(&meta.suggested_name)
             .save_file()
             .await else { return Ok(None); };
         handle.path().to_path_buf()
     };
-    std::fs::write(&path, request.bytes).map_err(|error| document_save_error(&path, error))?;
+    std::fs::write(&path, bytes).map_err(|error| document_save_error(&path, error))?;
     Ok(Some(path.to_string_lossy().into_owned()))
 }
 
@@ -237,5 +266,29 @@ mod tests {
         let error = document_save_error(std::path::Path::new("missing.sdc"), std::io::Error::from(std::io::ErrorKind::NotFound));
         assert_eq!(error.code, "io_error");
         assert!(!error.message.is_empty());
+    }
+
+    #[test]
+    fn parses_binary_save_payload_header_and_archive_body() {
+        let header = br#"{"path":"E:\\docs\\a.sdc","suggestedName":"a.sdc"}"#;
+        let archive = [0u8, 1, 2, 255];
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&(header.len() as u32).to_be_bytes());
+        payload.extend_from_slice(header);
+        payload.extend_from_slice(&archive);
+
+        let (meta, bytes) = split_save_payload(&payload).unwrap();
+        assert_eq!(meta.path.as_deref(), Some("E:\\docs\\a.sdc"));
+        assert_eq!(meta.suggested_name, "a.sdc");
+        assert_eq!(bytes, archive);
+    }
+
+    #[test]
+    fn rejects_truncated_binary_save_payload() {
+        assert!(split_save_payload(&[]).is_err());
+        assert!(split_save_payload(&[0, 0, 0, 9, b'{']).is_err());
+        let mut payload = 5u32.to_be_bytes().to_vec();
+        payload.extend_from_slice(b"not-json");
+        assert!(split_save_payload(&payload).is_err());
     }
 }
