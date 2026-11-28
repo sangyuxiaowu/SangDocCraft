@@ -5,10 +5,10 @@
 要求 Node.js 20+。HTML 和 DOCX 导出需要本机 Chrome 或 Edge（或设置 `SDC_CHROME_PATH`）；生成 `.sdc` 不需要浏览器。
 
 ```sh
-npm install
-npm run build
+bun install
+bun run build
 node dist/scripts/sdc.cjs --help
-npm test
+bun test
 ```
 
 ## 输入
