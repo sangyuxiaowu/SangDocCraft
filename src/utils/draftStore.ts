@@ -1,4 +1,4 @@
-import type { DocumentHistoryEntry, DocumentMeta, DocumentSettings, DocumentTheme } from '../types';
+import type { DocumentHistoryEntry, DocumentMeta, DocumentTheme } from '../types';
 import { PRESET_THEMES } from '../data/presetThemes';
 import { DEFAULT_DOCUMENT_META } from '../data/defaultDocumentMeta';
 import {
@@ -30,7 +30,6 @@ export interface DocumentDraft {
   markdown: string;
   meta: DocumentMeta;
   theme: DocumentTheme;
-  settings: DocumentSettings;
   history: DocumentHistoryEntry[];
   aiData?: AiDocumentData;
   savedToSdc?: boolean;

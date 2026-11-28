@@ -32,7 +32,6 @@ function createDocument(): SangDocument {
     markdown: '# 测试',
     meta: DEFAULT_DOCUMENT_META,
     theme: getRegisteredThemes()[0],
-    settings: { historyEnabled: false, historyIdleMinutes: 10 },
     history: [],
     chatSessions: [],
     assets: [],

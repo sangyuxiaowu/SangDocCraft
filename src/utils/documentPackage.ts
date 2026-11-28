@@ -4,7 +4,6 @@ import type {
   DocumentAssetMetadata,
   DocumentAssetScope,
   DocumentHistoryEntry,
-  DocumentSettings,
   DocumentTheme,
   SangDocument,
 } from '../types';
@@ -200,7 +199,6 @@ export function packSangDocument(document: SangDocument): Uint8Array {
     'meta.json': strToU8(JSON.stringify(document.meta, null, 2)),
     'theme.json': strToU8(JSON.stringify(document.theme, null, 2)),
     'images.json': strToU8(JSON.stringify({ images: assets.map(({ data: _, ...metadata }) => metadata) }, null, 2)),
-    'settings.json': strToU8(JSON.stringify(document.settings, null, 2)),
     'history.json': strToU8(JSON.stringify(document.history, null, 2)),
     'chats.json': strToU8(JSON.stringify(document.chatSessions, null, 2)),
   };
@@ -244,18 +242,7 @@ export async function unpackSangDocument(data: Uint8Array): Promise<SangDocument
     theme: parseJson<DocumentTheme>(files, 'theme.json'),
     history: rawHistory as DocumentHistoryEntry[],
   });
-  // settings.json 是后加的可选文件，旧版 .sdc 可能没有；缺失时用默认配置，存在但非法 JSON 仍按损坏包报错。
-  const rawSettings = files['settings.json']
-    ? parseJson<Partial<DocumentSettings> | null>(files, 'settings.json')
-    : null;
-  const settings: DocumentSettings = {
-    historyEnabled: rawSettings?.historyEnabled === true,
-    historyIdleMinutes: typeof rawSettings?.historyIdleMinutes === 'number'
-      && Number.isFinite(rawSettings.historyIdleMinutes)
-      && rawSettings.historyIdleMinutes > 0
-      ? rawSettings.historyIdleMinutes
-      : 10,
-  };
+  // 旧版 .sdc 可能带有 settings.json（早期版本历史配置），已不再读取，未知文件一律忽略。
   let aiData: AiDocumentData | undefined;
   if (files['ai/chats.json']) {
     const stored = parseJson<{ snapshot: AiDocumentData['snapshot']; images: AiImageMetadata[] }>(files, 'ai/chats.json');
@@ -280,7 +267,6 @@ export async function unpackSangDocument(data: Uint8Array): Promise<SangDocument
     markdown: strFromU8(markdownFile),
     meta: migrated.meta,
     theme: migrated.theme,
-    settings,
     history: migrated.history,
     chatSessions: files['chats.json'] ? parseJson<DocumentChatSession[]>(files, 'chats.json') : [],
     ...(aiData ? { aiData } : {}),

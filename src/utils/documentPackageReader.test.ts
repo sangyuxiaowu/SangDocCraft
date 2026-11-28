@@ -20,8 +20,7 @@ class TestWorker {
 
 const document: SangDocument = {
   id: 'worker-document', title: 'Worker document', createdAt: '', modifiedAt: '',
-  markdown: '# Worker document', meta: DEFAULT_DOCUMENT_META, theme: getRegisteredThemes()[0],
-  settings: { historyEnabled: false, historyIdleMinutes: 10 }, history: [], chatSessions: [], assets: [],
+  markdown: '# Worker document', meta: DEFAULT_DOCUMENT_META, theme: getRegisteredThemes()[0], history: [], chatSessions: [], assets: [],
 };
 
 beforeEach(() => {

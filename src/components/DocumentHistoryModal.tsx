@@ -14,34 +14,30 @@ import {
   ArrowRight,
   Tag
 } from 'lucide-react';
-import type { DocumentHistoryEntry, DocumentSettings } from '../types';
+import type { DocumentHistoryEntry } from '../types';
+import { getHistoryCreationType } from '../utils/documentHistory';
 import { modal } from '../utils/modalDialog';
 
 interface DocumentHistoryModalProps {
   isOpen: boolean;
   isDark: boolean;
-  settings: DocumentSettings;
   history: DocumentHistoryEntry[];
-  /** 当前文档封面 meta.version，便于与快照记录中的版本号对照 */
-  currentVersion?: string;
   onClose: () => void;
-  onSettingsChange: (settings: DocumentSettings) => void;
   onRestore: (entry: DocumentHistoryEntry) => void;
   onDelete: (entry: DocumentHistoryEntry) => void;
   onClear: () => void;
+  onCreateVersion: () => void;
 }
 
 export const DocumentHistoryModal: React.FC<DocumentHistoryModalProps> = ({
   isOpen,
   isDark,
-  settings,
   history,
-  currentVersion,
   onClose,
-  onSettingsChange,
   onRestore,
   onDelete,
   onClear,
+  onCreateVersion,
 }) => {
   const [selectedEntryId, setSelectedEntryId] = useState<string>('');
   const [copied, setCopied] = useState(false);
@@ -55,10 +51,9 @@ export const DocumentHistoryModal: React.FC<DocumentHistoryModalProps> = ({
     return reversedHistory.find((e) => e.id === selectedEntryId) || reversedHistory[0];
   }, [reversedHistory, selectedEntryId]);
 
-  // 版本号仅在有值时展示，方便按 version 字段定位指定快照
-  const normalizeVersion = (value?: string) => (value && value.trim() ? value.trim() : '');
-  const currentVersionLabel = normalizeVersion(currentVersion);
-  const selectedEntryVersion = normalizeVersion(selectedEntry?.meta.version);
+  // 版本号只来自历史条目的 versionId；meta.version 是封面的“文档版本”（如 V1.0），
+  // 与历史版本不是一回事，不在这里展示。
+  const selectedEntryVersion = selectedEntry?.versionId ? `v${selectedEntry.versionId}` : '';
   /** 最新快照代表文档当前状态，不参与单独删除 */
   const latestEntryId = reversedHistory[0]?.id;
 
@@ -83,10 +78,10 @@ export const DocumentHistoryModal: React.FC<DocumentHistoryModalProps> = ({
 
   const handleRestoreClick = async (entry: DocumentHistoryEntry) => {
     const timeStr = new Date(entry.createdAt).toLocaleString();
-    const entryVersion = normalizeVersion(entry.meta.version);
+    const entryVersion = entry.versionId ? `v${entry.versionId}` : '';
     const ok = await modal.confirm({
       title: '恢复历史快照',
-      message: `确定要恢复至 ${timeStr}${entryVersion ? `（版本 ${entryVersion}）` : ''} 的版本吗？\n当前未保存的修改将被此历史快照覆盖。`,
+      message: `确定要恢复至 ${timeStr}${entryVersion ? `（${entryVersion}）` : ''} 的快照吗？\n当前未保存的修改将被此历史快照覆盖。`,
       confirmText: '确认恢复',
       cancelText: '取消',
       variant: 'warning',
@@ -145,19 +140,7 @@ export const DocumentHistoryModal: React.FC<DocumentHistoryModalProps> = ({
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-sm font-bold tracking-tight">文档版本与编辑历史</h2>
-                {currentVersionLabel && (
-                  <span
-                    className={`text-[10px] px-2 py-0.5 rounded-full font-mono font-semibold border ${
-                      isDark
-                        ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
-                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                    }`}
-                    title="当前文档版本"
-                  >
-                    当前版本 {currentVersionLabel}
-                  </span>
-                )}
+                <h2 className="text-sm font-bold tracking-tight">版本历史</h2>
                 <span className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
                   isDark ? 'bg-zinc-800 text-zinc-300' : 'bg-slate-200/80 text-slate-700'
                 }`}>
@@ -165,7 +148,7 @@ export const DocumentHistoryModal: React.FC<DocumentHistoryModalProps> = ({
                 </span>
               </div>
               <p className={`text-[11px] ${isDark ? 'text-zinc-500' : 'text-slate-400'}`}>
-                支持自动空闲记录与手动保存快照，随时预览或回滚至先前版本
+                AI 编辑前也会自动保留安全版本，可随时预览或回滚
               </p>
             </div>
           </div>
@@ -181,55 +164,35 @@ export const DocumentHistoryModal: React.FC<DocumentHistoryModalProps> = ({
           </button>
         </div>
 
-        {/* Settings Bar */}
-        <div className={`px-6 py-3 border-b flex flex-wrap items-center justify-between gap-4 shrink-0 ${
+        {/* Version Bar */}
+        <div className={`px-6 py-3 border-b flex items-center justify-between gap-3 shrink-0 ${
           isDark ? 'border-zinc-800/80 bg-[#161616]' : 'border-slate-100 bg-white'
         }`}>
-          <div className="flex items-center gap-5 flex-wrap">
-            {/* Enable switch */}
-            <label className="flex items-center gap-2.5 cursor-pointer select-none">
-              <input 
-                type="checkbox" 
-                checked={settings.historyEnabled} 
-                onChange={(e) => onSettingsChange({ ...settings, historyEnabled: e.target.checked })} 
-                className="w-4 h-4 accent-blue-600 rounded cursor-pointer"
-              />
-              <span className="text-xs font-semibold">为此文档记录版本历史</span>
-            </label>
-
-            {/* Idle interval */}
-            {settings.historyEnabled && (
-              <div className="flex items-center gap-2 text-xs">
-                <Clock className={`w-3.5 h-3.5 ${isDark ? 'text-zinc-500' : 'text-slate-400'}`} />
-                <span className={isDark ? 'text-zinc-400' : 'text-slate-500'}>空闲无编辑</span>
-                <input 
-                  type="number" 
-                  min="1" 
-                  max="120" 
-                  value={settings.historyIdleMinutes} 
-                  onChange={(e) => onSettingsChange({ ...settings, historyIdleMinutes: Math.min(120, Math.max(1, Number(e.target.value) || 1)) })} 
-                  className={`w-14 rounded-md border px-2 py-0.5 text-xs text-center outline-hidden ${
-                    isDark ? 'bg-zinc-900 border-zinc-700 text-white' : 'bg-slate-50 border-slate-200 text-slate-800'
-                  }`} 
-                />
-                <span className={isDark ? 'text-zinc-400' : 'text-slate-500'}>分钟后自动生成快照</span>
-              </div>
+          <div className={`text-xs ${isDark ? 'text-zinc-400' : 'text-slate-500'}`}>
+            历史版本号仅用于历史版本记录，与文档的实际版本号无关。
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={onCreateVersion}
+              className="text-xs flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white transition"
+            >
+              <Save className="w-3.5 h-3.5" />
+              保存当前版本
+            </button>
+            {history.length > 0 && (
+              <button 
+                onClick={handleClearClick} 
+                className={`text-xs flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition ${
+                  isDark 
+                    ? 'border-red-500/20 text-red-400 hover:bg-red-500/10' 
+                    : 'border-red-200 text-red-600 hover:bg-red-50'
+                }`}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>清空全部历史</span>
+              </button>
             )}
           </div>
-
-          {history.length > 0 && (
-            <button 
-              onClick={handleClearClick} 
-              className={`text-xs flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition ${
-                isDark 
-                  ? 'border-red-500/20 text-red-400 hover:bg-red-500/10' 
-                  : 'border-red-200 text-red-600 hover:bg-red-50'
-              }`}
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>清空全部历史</span>
-            </button>
-          )}
         </div>
 
         {/* Content: Left Timeline List + Right Preview */}
@@ -242,9 +205,12 @@ export const DocumentHistoryModal: React.FC<DocumentHistoryModalProps> = ({
             }`}>
               {reversedHistory.map((entry, index) => {
                 const isSelected = selectedEntry?.id === entry.id;
-                const isManual = entry.reason === 'manual';
+                const creationType = getHistoryCreationType(entry);
+                const isManual = creationType === 'manual';
+                const isSystem = creationType === 'system';
+                const isTool = creationType === 'tool';
                 const dateObj = new Date(entry.createdAt);
-                const entryVersion = normalizeVersion(entry.meta.version);
+                const entryVersion = entry.versionId ? `v${entry.versionId}` : '';
 
                 return (
                   <div
@@ -263,9 +229,13 @@ export const DocumentHistoryModal: React.FC<DocumentHistoryModalProps> = ({
                         <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold tracking-tight ${
                           isManual
                             ? 'bg-blue-600/15 text-blue-500 border border-blue-500/20'
-                            : 'bg-purple-600/15 text-purple-500 border border-purple-500/20'
+                            : isSystem
+                              ? 'bg-emerald-600/15 text-emerald-500 border border-emerald-500/20'
+                              : isTool
+                                ? 'bg-violet-600/15 text-violet-500 border border-violet-500/20'
+                                : 'bg-zinc-600/15 text-zinc-500 border border-zinc-500/20'
                         }`}>
-                          {isManual ? '手动保存' : '空闲快照'}
+                          {isManual ? '用户主动' : isSystem ? '系统自动' : isTool ? '工具调用' : '历史快照'}
                         </span>
                         {index === 0 && (
                           <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
@@ -300,6 +270,12 @@ export const DocumentHistoryModal: React.FC<DocumentHistoryModalProps> = ({
                         </span>
                       )}
                     </div>
+
+                    {entry.note && (
+                      <div className={`mb-1 text-[11px] truncate ${isDark ? 'text-zinc-400' : 'text-slate-500'}`} title={entry.note}>
+                        {entry.note}
+                      </div>
+                    )}
 
                     <div className={`flex items-end justify-between gap-3 text-[11px] ${
                       isDark ? 'text-zinc-400' : 'text-slate-500'
@@ -367,10 +343,10 @@ export const DocumentHistoryModal: React.FC<DocumentHistoryModalProps> = ({
                               ? 'bg-zinc-800 border-zinc-700 text-zinc-500'
                               : 'bg-slate-100 border-slate-200 text-slate-500'
                           }`}
-                          title={selectedEntryVersion ? `快照记录的文档版本：${selectedEntryVersion}` : '该快照未记录文档版本'}
+                          title={selectedEntryVersion ? `快照版本号：${selectedEntryVersion}` : '该快照没有版本号'}
                         >
                           <Tag className="w-3 h-3" />
-                          {selectedEntryVersion || '未设置版本'}
+                          {selectedEntryVersion || '无版本号'}
                         </span>
                       </div>
                       <div className={`text-[11px] mt-1 flex flex-wrap items-center gap-x-1.5 ${
@@ -445,7 +421,7 @@ export const DocumentHistoryModal: React.FC<DocumentHistoryModalProps> = ({
             </div>
             <h3 className="text-sm font-bold mb-1">尚无文档历史记录</h3>
             <p className={`text-xs max-w-sm mb-4 ${isDark ? 'text-zinc-500' : 'text-slate-400'}`}>
-              开启上方“记录版本历史”选项后，系统将在您编辑闲置时自动备份快照，您也可以随时使用快捷键 Ctrl+S / ⌘+S 手动保存快照。
+              创建一个版本记录吧
             </p>
           </div>
         )}

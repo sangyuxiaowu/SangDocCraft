@@ -44,7 +44,7 @@ import { DocumentAssistant } from './components/ai/DocumentAssistant';
 import { AiToolContext } from './utils/aiAssistantService';
 import { useDocumentPersistence } from './hooks/useDocumentPersistence';
 import { useAiDiffReview } from './hooks/useAiDiffReview';
-import { AiAssistantBusyError, type AiDocumentData } from './utils/aiDocumentStorage';
+import { type AiDocumentData } from './utils/aiDocumentStorage';
 import { saveConversationImage } from './utils/assetStorage';
 import { getAssetReference } from './utils/assetUrlRegistry';
 
@@ -69,7 +69,6 @@ export default function App() {
   const [documentCreatedAt, setDocumentCreatedAt] = useState(() => new Date().toISOString());
   const [documentPath, setDocumentPath] = useState<string>();
   const [browserFile, setBrowserFile] = useState<BrowserDocumentFile>();
-  const [documentSettings, setDocumentSettings] = useState({ historyEnabled: false, historyIdleMinutes: 10 });
   const [isDocumentDirty, setIsDocumentDirty] = useState(false);
   const [history, setHistory] = useState<DocumentHistoryEntry[]>([]);
   const [customThemes, setCustomThemes] = useState<DocumentTheme[]>(loadCustomThemes);
@@ -98,8 +97,7 @@ export default function App() {
     const storage = aiStorageRef.current;
     if (!storage || storage.documentId !== storageDocumentId) throw new Error('AI 对话尚未准备就绪，请稍后重试。');
     try { return await storage.getData(); }
-    catch (error) {
-      if (error instanceof AiAssistantBusyError) throw error;
+    catch {
       throw new Error('AI 助手尚未就绪，请检查对话状态后再保存文档。');
     }
   }, []);
@@ -271,12 +269,40 @@ export default function App() {
     }
   };
 
-  const { saveStatus, saveError, lastSavedAt, handleSaveDocument, handleSaveAs, handleExportSdc, prepareCloseDocument } = useDocumentPersistence({
-    hasActiveDocument, documentId, documentCreatedAt, documentPath, browserFile, documentSettings, isDocumentDirty,
+  const { saveStatus, saveError, lastSavedAt, handleSaveDocument, handleSaveAs, handleCreateVersion, handleExportSdc, prepareCloseDocument } = useDocumentPersistence({
+    hasActiveDocument, documentId, documentCreatedAt, documentPath, browserFile, isDocumentDirty,
     history, markdown, meta, theme, assets, setDocumentPath, setBrowserFile, setHistory,
     setIsDocumentDirty, setRecentDocuments, refreshUnsavedDrafts, aiRevision, getAiDocumentData,
     aiBusy: aiBusyState?.documentId !== documentId || aiBusyState.busy,
   });
+
+  // AI 交互结束时立即落盘：正常完成、轮次执行失败、用户终止都会把 busy 置回 false，
+  // 此刻对话不再产生新数据，直接把对话与文档一起写入（不创建版本、不弹备注框）。
+  const isDocumentDirtyRef = useRef(isDocumentDirty);
+  isDocumentDirtyRef.current = isDocumentDirty;
+  const historyRef = useRef(history);
+  historyRef.current = history;
+  const saveDocumentRef = useRef(handleSaveDocument);
+  saveDocumentRef.current = handleSaveDocument;
+  const documentPathRef = useRef(documentPath);
+  documentPathRef.current = documentPath;
+  const browserFileRef = useRef(browserFile);
+  browserFileRef.current = browserFile;
+  const wasAiBusyRef = useRef(false);
+  useEffect(() => {
+    // 只认当前文档自己的忙碌状态；切换文档时重置，避免把上一份文档的结束误判成这一份的。
+    if (!aiBusyState || aiBusyState.documentId !== documentId) {
+      wasAiBusyRef.current = false;
+      return;
+    }
+    const wasBusy = wasAiBusyRef.current;
+    wasAiBusyRef.current = aiBusyState.busy;
+    if (!wasBusy || aiBusyState.busy || !isDocumentDirtyRef.current) return;
+    // 还没有落盘目标（未保存的新文档）时不走文件保存：那会弹出原生“另存为”对话框。
+    // 这种文档的对话由自动保存写进草稿，延迟 1.5s 落盘，符合“对话不要求实时”的约定。
+    if (!documentPathRef.current && !browserFileRef.current) return;
+    void saveDocumentRef.current(false, { createVersion: false });
+  }, [aiBusyState, documentId]);
 
   const refreshRecentDocs = () => {
     try {
@@ -301,7 +327,6 @@ export default function App() {
     setDocumentCreatedAt(opened.document.createdAt);
     setDocumentPath(opened.path);
     setBrowserFile(opened.browserFile);
-    setDocumentSettings(opened.document.settings);
     setHistory(opened.document.history);
     setMarkdown(opened.document.markdown);
     setMeta(opened.document.meta);
@@ -590,7 +615,6 @@ export default function App() {
     setDocumentCreatedAt(now);
     setDocumentPath(undefined);
     setBrowserFile(undefined);
-    setDocumentSettings({ historyEnabled: false, historyIdleMinutes: 10 });
     setHistory([]);
     setMarkdown(template.markdown);
     setMeta(resolved.meta);
@@ -633,7 +657,6 @@ export default function App() {
     setDocumentCreatedAt(draft.createdAt);
     setDocumentPath(isTauriEnvironment() ? draft.path : undefined);
     setBrowserFile(undefined);
-    setDocumentSettings(draft.settings);
     setHistory(draft.history);
     setMarkdown(draft.markdown);
     setMeta(draft.meta);
@@ -827,7 +850,6 @@ export default function App() {
       setDocumentCreatedAt(now);
       setDocumentPath(undefined);
       setBrowserFile(undefined);
-      setDocumentSettings({ historyEnabled: false, historyIdleMinutes: 10 });
       setHistory([]);
       setInitialAiData(undefined);
       setMeta(importedMeta);
@@ -920,7 +942,6 @@ export default function App() {
     },
     getMeta: () => metaRef.current,
     getTheme: () => themeRef.current,
-    settings: documentSettings,
     onUpdateMeta: (update) => {
       const nextMeta = typeof update === 'function' ? update(metaRef.current) : update;
       metaRef.current = nextMeta;
@@ -934,10 +955,11 @@ export default function App() {
       setTheme(nextTheme);
       setIsDocumentDirty(true);
     },
-    onUpdateSettings: (update) => {
-      setDocumentSettings(update);
-    },
     onSetHistory: setHistory,
+    getHistory: () => historyRef.current,
+    // 工具在整轮对话里持有的是发消息那一刻的快照，保存必须走最新一次渲染的处理器，
+    // 否则同轮里 AI 刚应用的正文/主题改动会以旧内容落盘。
+    onSaveDocument: (saveOptions) => saveDocumentRef.current(false, saveOptions),
     onStartDiffReview: startDiffReview,
     onCancelDiffReview: handleCancelReview
   };
@@ -1130,11 +1152,9 @@ export default function App() {
       <DocumentHistoryModal
         isOpen={showHistory}
         isDark={isDark}
-        settings={documentSettings}
         history={history}
-        currentVersion={meta.version}
+        onCreateVersion={() => void handleCreateVersion()}
         onClose={() => setShowHistory(false)}
-        onSettingsChange={(settings) => { setDocumentSettings(settings); setIsDocumentDirty(true); }}
         onRestore={(entry) => { setMarkdown(entry.markdown); setMeta(entry.meta); setTheme(entry.theme); setIsDocumentDirty(true); setShowHistory(false); }}
         onDelete={(entry) => { setHistory((prev) => prev.filter((item) => item.id !== entry.id)); setIsDocumentDirty(true); }}
         onClear={() => { setHistory([]); setIsDocumentDirty(true); }}

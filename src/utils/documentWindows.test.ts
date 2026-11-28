@@ -16,8 +16,7 @@ import { openDocumentWindow, sendDocumentToWindow } from './documentWindows';
 
 const opened: OpenedDocument = { document: {
   id: 'document', title: 'Test', createdAt: '', modifiedAt: '', markdown: '# Test',
-  meta: DEFAULT_DOCUMENT_META, theme: getRegisteredThemes()[0],
-  settings: { historyEnabled: false, historyIdleMinutes: 10 }, history: [], chatSessions: [], assets: [],
+  meta: DEFAULT_DOCUMENT_META, theme: getRegisteredThemes()[0], history: [], chatSessions: [], assets: [],
 } };
 
 beforeEach(() => {

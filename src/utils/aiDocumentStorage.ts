@@ -1,12 +1,25 @@
 import type { AssistantSnapshot, AssistantStorage, ImageStore } from 'sang-ai-kit';
 
-export class AiAssistantBusyError extends Error {
-  constructor() { super('AI 助手正在运行，请等待完成后再保存文档。'); }
-}
-
 export interface AiDocumentData {
   snapshot: AssistantSnapshot | null;
   images: Array<{ sessionId: string; imageId: string; type: string; data: Uint8Array }>;
+}
+
+/**
+ * 取对话数据供文档保存：flush 只是尽力而为。
+ * 助手忙碌（流式响应进行中）时无法 flush，必须回退到最近一次已提交的内存快照，
+ * 因为对话数据不要求实时落盘，文档保存不能被它阻塞或失败。
+ */
+export async function collectAiDocumentData(
+  flush: () => Promise<void>,
+  exportData: () => Promise<AiDocumentData>,
+): Promise<AiDocumentData> {
+  try {
+    await flush();
+  } catch {
+    // 助手忙碌或存储暂时不可用：沿用最近一次已提交的对话快照。
+  }
+  return exportData();
 }
 
 export function createAiDocumentStorage(initial: AiDocumentData | undefined, onChange: () => void) {

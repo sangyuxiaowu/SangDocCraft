@@ -56,7 +56,7 @@ describe('draftStore and multi-document asset management', () => {
     await putStoredDraft({
       formatVersion: CURRENT_DRAFT_FORMAT_VERSION, documentId: 'other-window',
       createdAt: '2026-01-01', updatedAt: '2026-01-01', markdown: '# Other',
-      meta, theme, settings: { historyEnabled: false, historyIdleMinutes: 10 }, history: [],
+      meta, theme, history: [],
     });
     await clearAllDraftsWithAssets('this-window');
     expect(await getDraft('other-window')).toBeDefined();
@@ -73,7 +73,6 @@ describe('draftStore and multi-document asset management', () => {
       markdown: '# Draft 1',
       meta,
       theme,
-      settings: { historyEnabled: false, historyIdleMinutes: 10 },
       history: [],
       savedToSdc: false,
     });
@@ -86,7 +85,6 @@ describe('draftStore and multi-document asset management', () => {
       markdown: '# Draft 2',
       meta,
       theme,
-      settings: { historyEnabled: false, historyIdleMinutes: 10 },
       history: [],
       savedToSdc: false,
     });
@@ -112,7 +110,6 @@ describe('draftStore and multi-document asset management', () => {
       markdown: '# Exported',
       meta,
       theme,
-      settings: { historyEnabled: false, historyIdleMinutes: 10 },
       history: [],
       savedToSdc: false,
     });
@@ -134,7 +131,6 @@ describe('draftStore and multi-document asset management', () => {
       markdown: '# Delete Me',
       meta,
       theme,
-      settings: { historyEnabled: false, historyIdleMinutes: 10 },
       history: [],
     });
 
@@ -161,7 +157,6 @@ describe('draftStore and multi-document asset management', () => {
       markdown: '# Kept Draft',
       meta,
       theme,
-      settings: { historyEnabled: false, historyIdleMinutes: 10 },
       history: [],
     });
 
@@ -188,7 +183,6 @@ describe('draftStore and multi-document asset management', () => {
       markdown: '# Active Doc',
       meta,
       theme,
-      settings: { historyEnabled: false, historyIdleMinutes: 10 },
       history: [],
     });
     await saveDraft({
@@ -199,7 +193,6 @@ describe('draftStore and multi-document asset management', () => {
       markdown: '# Other Doc',
       meta,
       theme,
-      settings: { historyEnabled: false, historyIdleMinutes: 10 },
       history: [],
     });
 
@@ -225,7 +218,6 @@ describe('draftStore and multi-document asset management', () => {
       updatedAt: '2026-09-01T01:00:00.000Z',
       markdown: '# Legacy',
       theme: legacyTheme,
-      settings: { historyEnabled: false, historyIdleMinutes: 10 },
       history: [],
     });
 
@@ -247,7 +239,6 @@ describe('draftStore and multi-document asset management', () => {
       updatedAt: '2026-09-01T01:00:00.000Z',
       markdown: '# Recover Me',
       theme: { id: 'broken', name: 'Broken' },
-      settings: { historyEnabled: false, historyIdleMinutes: 10 },
       history: [],
     });
 

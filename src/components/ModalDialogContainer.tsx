@@ -15,28 +15,31 @@ interface ModalDialogContainerProps {
 
 export const ModalDialogContainer: React.FC<ModalDialogContainerProps> = ({ isDark }) => {
   const [dialog, setDialog] = useState<ModalDialogState | null>(null);
+  const [promptValue, setPromptValue] = useState('');
   const confirmButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     return modal.subscribe((next) => {
       setDialog(next);
+      setPromptValue(next?.defaultValue || '');
     });
   }, []);
 
   useEffect(() => {
     if (!dialog) return;
 
-    // Focus primary button when dialog opens
+    // 备注输入框由 autoFocus 负责聚焦；只有确认/提示框才聚焦主按钮。
+    // 否则提示框打开 50ms 后焦点会被抢到按钮上，用户根本无法在输入框里打字。
     const focusTimer = setTimeout(() => {
-      confirmButtonRef.current?.focus();
+      if (dialog.mode !== 'prompt') confirmButtonRef.current?.focus();
     }, 50);
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        if (dialog.mode === 'confirm') {
-          dialog.resolve(false);
+        if (dialog.mode === 'confirm' || dialog.mode === 'prompt') {
+          dialog.resolve(dialog.mode === 'prompt' ? null : false);
         } else {
           dialog.resolve(true);
         }
@@ -55,6 +58,8 @@ export const ModalDialogContainer: React.FC<ModalDialogContainerProps> = ({ isDa
   const handleBackdropClick = () => {
     if (dialog.mode === 'confirm') {
       dialog.resolve(false);
+    } else if (dialog.mode === 'prompt') {
+      dialog.resolve(null);
     } else {
       dialog.resolve(true);
     }
@@ -147,9 +152,24 @@ export const ModalDialogContainer: React.FC<ModalDialogContainerProps> = ({ isDa
           </button>
         </div>
 
+        {dialog.mode === 'prompt' && (
+          <input
+            autoFocus
+            value={promptValue}
+            onChange={(event) => setPromptValue(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') dialog.resolve(promptValue.trim());
+            }}
+            placeholder="例如：修订合同条款、完成首轮排版"
+            className={`mt-5 w-full rounded-xl border px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-blue-500/40 ${
+              isDark ? 'border-zinc-700 bg-zinc-900 text-zinc-100' : 'border-slate-200 bg-slate-50 text-slate-900'
+            }`}
+          />
+        )}
+
         {/* Buttons */}
         <div className="mt-6 flex items-center justify-end gap-2.5">
-          {dialog.mode === 'confirm' && (
+          {(dialog.mode === 'confirm' || dialog.mode === 'prompt') && (
             <button
               type="button"
               onClick={() => dialog.resolve(false)}
@@ -165,7 +185,7 @@ export const ModalDialogContainer: React.FC<ModalDialogContainerProps> = ({ isDa
           <button
             ref={confirmButtonRef}
             type="button"
-            onClick={() => dialog.resolve(true)}
+            onClick={() => dialog.resolve(dialog.mode === 'prompt' ? promptValue.trim() : true)}
             className={`px-4 py-2 rounded-xl text-xs font-bold transition ${getConfirmButtonClasses()}`}
           >
             {dialog.confirmText}

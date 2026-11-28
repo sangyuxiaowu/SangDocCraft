@@ -47,6 +47,8 @@ function buildSubProperties(specs: SubFieldSpecs): Record<string, unknown> {
 export type AiToolName =
   | 'get_document_config'
   | 'get_document_summary'
+  | 'save_document'
+  | 'get_document_versions'
   | 'get_image_library'
   | 'save_image'
   | 'manage_html_templates'
@@ -132,6 +134,34 @@ export const AI_TOOL_DEFINITIONS: Record<AiToolName, AiToolDefinition> = {
       parameters: {
         type: 'object',
         properties: {}
+      }
+    }
+  },
+  save_document: {
+    type: 'function',
+    function: {
+      name: 'save_document',
+      description: '保存当前文档。如有必要可提供 versionNote；提供说明时将同时创建一个工具调用类型的版本快照，未提供时只保存文档、不创建版本。',
+      parameters: {
+        type: 'object',
+        properties: {
+          versionNote: { type: 'string', maxLength: 50, description: '可选的版本的简短说明，例如“完成第三章并修订术语”。提供后与保存操作一起创建版本。' }
+        },
+        additionalProperties: false,
+      }
+    }
+  },
+  get_document_versions: {
+    type: 'function',
+    function: {
+      name: 'get_document_versions',
+      description: '查看当前文档的版本记录，包括数字版本号、创建类型、创建时间和版本说明。',
+      parameters: {
+        type: 'object',
+        properties: {
+          limit: { type: 'integer', minimum: 1, maximum: 100, description: '最多返回的版本数量，默认 20。' }
+        },
+        additionalProperties: false,
       }
     }
   },

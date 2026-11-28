@@ -300,7 +300,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                   >
                     <History className="w-4 h-4 text-amber-500 shrink-0" />
                     <div className="min-w-0 flex-1">
-                      <div className="font-semibold">历史快照与自动备份</div>
+                      <div className="font-semibold">快照管理</div>
                       <div className={`text-[10px] truncate ${isDark ? 'text-zinc-500' : 'text-slate-400'}`}>浏览与回滚近期历史版本</div>
                     </div>
                   </button>

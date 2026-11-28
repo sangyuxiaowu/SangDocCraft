@@ -12,7 +12,7 @@ import {
 } from 'sang-ai-kit';
 import { buildAiTools, DEFAULT_SYSTEM_PROMPT, type AiToolContext } from '../../utils/aiAssistantService';
 import { adaptAiTools, createImageReadTools, createImageReferenceLoader } from '../../utils/aiKitTools';
-import { AiAssistantBusyError, createAiDocumentStorage, type AiDocumentData } from '../../utils/aiDocumentStorage';
+import { collectAiDocumentData, createAiDocumentStorage, type AiDocumentData } from '../../utils/aiDocumentStorage';
 import type { AiToolName } from '../../utils/aiToolDefinitions';
 
 const quickSnippets = [
@@ -26,6 +26,8 @@ export const documentAiFeatures = { imageGeneration: true, skills: true, quickSn
 export const documentToolLabels: Record<AiToolName, [string, string]> = {
   get_document_config: ['读取文档配置', 'Read document configuration'],
   get_document_summary: ['读取文档摘要', 'Read document summary'],
+  save_document: ['保存文档', 'Save document'],
+  get_document_versions: ['查看文档版本', 'View document versions'],
   get_image_library: ['读取图片库', 'Read image library'],
   save_image: ['保存图片到图片库', 'Save image to library'],
   manage_html_templates: ['管理 HTML 模板', 'Manage HTML templates'],
@@ -119,6 +121,12 @@ export function DocumentAssistant({ open, onOpenChange, documentId, toolContext,
   onChangeRef.current = onChange;
   const memory = useMemo(() => createAiDocumentStorage(initialData, () => onChangeRef.current(documentId)), [documentId, initialData]);
 
+  // AI 自动快照只属于内存中的会话生命周期，不持久化为“会话状态”。
+  // 已加载的历史会话不会进入 newAiSessionIds；切换到它们时不再创建快照。
+  const knownAiSessionIdsRef = useRef(new Set(initialData?.snapshot?.sessions.map(session => session.id) ?? []));
+  const newAiSessionIdsRef = useRef(new Set<string>());
+  const aiSessionSnapshotCreatedIdsRef = useRef(new Set<string>());
+
   const reloadConfig = async () => {
     setConfigLoading(true);
     setConfigError('');
@@ -159,6 +167,16 @@ export function DocumentAssistant({ open, onOpenChange, documentId, toolContext,
       instructions: config.systemPrompt, maxOutputTokens: model.maxTokens,
       tools: [...adaptAiTools(buildAiTools({
         ...toolContext,
+        getAiSessionSnapshotState: () => {
+          const sessionId = assistant.activeSessionId;
+          return {
+            isNewSession: !!sessionId && newAiSessionIdsRef.current.has(sessionId),
+            snapshotCreated: !!sessionId && aiSessionSnapshotCreatedIdsRef.current.has(sessionId),
+          };
+        },
+        markAiSessionSnapshotCreated: () => {
+          if (assistant.activeSessionId) aiSessionSnapshotCreatedIdsRef.current.add(assistant.activeSessionId);
+        },
         onImportAiImage: createAiImageImporter(events.loadImage, toolContext.onSaveDocumentImage, events.signal),
       })), ...createImageReadTools(model.supportsVision, loadImageReference, events.saveImage, image => { readImagePreview = image; })],
       builtIn: { config, features: documentAiFeatures, loadImage: loadImageReference, saveImage: events.saveImage, askQuestions: events.askQuestions, onImage: image => { generatedImage = image; } },
@@ -174,19 +192,30 @@ export function DocumentAssistant({ open, onOpenChange, documentId, toolContext,
       ...(model.thinkingAvailable ? { reasoningEffort: model.thinkingEnabled ? getSelectedReasoningEffort(model) : 'none' } : {}),
     })(messages, events.signal, events.onText);
   }, memory.storage, { features: documentAiFeatures, messageQueue: true, beforeRegenerate: confirmRegeneration });
+
+  useEffect(() => {
+    knownAiSessionIdsRef.current = new Set(initialData?.snapshot?.sessions.map(session => session.id) ?? []);
+    newAiSessionIdsRef.current = new Set();
+    aiSessionSnapshotCreatedIdsRef.current = new Set();
+  }, [documentId]);
+
+  useEffect(() => {
+    for (const session of assistant.sessions) {
+      if (!knownAiSessionIdsRef.current.has(session.id)) {
+        knownAiSessionIdsRef.current.add(session.id);
+        // 新会话在 useAssistant 状态中首次出现时加入内存集合；切换已有会话不会经过此分支。
+        if (session.id === assistant.activeSessionId) newAiSessionIdsRef.current.add(session.id);
+      }
+    }
+  }, [assistant.sessions, assistant.activeSessionId]);
+
   const flushRef = useRef(assistant.flush);
   flushRef.current = assistant.flush;
   const loadErrorRef = useRef(assistant.loadError);
   loadErrorRef.current = assistant.loadError;
   useEffect(() => {
-    onStorageReady(documentId, async () => {
-      try { await flushRef.current(); }
-      catch (error) {
-        if (!loadErrorRef.current && error instanceof Error && error.message === 'Cannot flush while the assistant is busy or storage is unavailable.') throw new AiAssistantBusyError();
-        throw error;
-      }
-      return memory.export();
-    });
+    // 文档保存不再等待对话数据：助手忙碌时用最近一次已提交的快照，对话随后自行落盘。
+    onStorageReady(documentId, () => collectAiDocumentData(() => flushRef.current(), () => memory.export()));
     return () => onStorageReady(documentId, null);
   }, [documentId, memory, onStorageReady]);
   useEffect(() => {

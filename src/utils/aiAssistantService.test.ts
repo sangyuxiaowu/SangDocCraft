@@ -2,11 +2,12 @@ import 'fake-indexeddb/auto';
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_DOCUMENT_META } from '../data/defaultDocumentMeta';
 import { getRegisteredThemes } from '../themes/themeRegistry';
-import type { DocumentHistoryEntry, DocumentMeta, DocumentSettings, DocumentTheme } from '../types';
+import type { DocumentHistoryEntry, DocumentMeta, DocumentTheme } from '../types';
 import { buildAiTools, DEFAULT_SYSTEM_PROMPT } from './aiAssistantService';
 import { deleteAsset, putDocumentAsset, putLibraryAsset } from './imageRepository';
 import { saveConversationImage } from './assetStorage';
 import { createAiDocumentStorage } from './aiDocumentStorage';
+import { createHistoryEntry } from './documentHistory';
 import { createAiImageImporter } from '../components/ai/DocumentAssistant';
 import { adaptAiTools } from './aiKitTools';
 
@@ -21,20 +22,143 @@ const staticMetaContext = {
 };
 
 describe('AI assistant setting tools', () => {
+  it('creates one system snapshot only for first document edit in a new AI session', async () => {
+    let snapshotCreated = false;
+    let isNewSession = true;
+    let history: DocumentHistoryEntry[] = [];
+    const theme = structuredClone(getRegisteredThemes()[0]);
+    let markdown = '# 标题\n正文';
+    const tools = buildAiTools({
+      markdown,
+      getMeta: () => structuredClone(defaultMeta),
+      getTheme: () => theme,
+      onUpdateMeta: () => undefined,
+      onUpdateTheme: () => undefined,
+      onSetHistory: update => { history = typeof update === 'function' ? update(history) : update; },
+      getAiSessionSnapshotState: () => ({ isNewSession, snapshotCreated }),
+      markAiSessionSnapshotCreated: () => { snapshotCreated = true; },
+      onStartDiffReview: session => { markdown = session.modifiedText; return Promise.resolve({ markdown: session.modifiedText, acceptedCount: 1, rejectedCount: 0, cancelled: false }); },
+      onCancelDiffReview: () => undefined,
+    });
+    const editTool = tools.find(tool => tool.definition.function.name === 'edit_markdown_content')!;
+
+    await editTool.handler({ operations: [{ op: 'replace', content: '新正文', range: { startLine: 2, endLine: 2 } }] });
+    await editTool.handler({ operations: [{ op: 'replace', content: '再次修改', range: { startLine: 2, endLine: 2 } }] });
+    expect(history).toHaveLength(1);
+    expect(history[0].creationType).toBe('system');
+
+    isNewSession = false;
+    snapshotCreated = false;
+    await editTool.handler({ operations: [{ op: 'replace', content: '旧会话修改', range: { startLine: 2, endLine: 2 } }] });
+    expect(history).toHaveLength(1);
+  });
+
+  it('does not mark a snapshot as created when the identical snapshot is already the last version', async () => {
+    let snapshotCreated = false;
+    const theme = structuredClone(getRegisteredThemes()[0]);
+    let markdown = '# 标题\n正文';
+    let history: DocumentHistoryEntry[] = [await createHistoryEntry(markdown, structuredClone(defaultMeta), theme, 'system', 1, 'AI 编辑前自动保存')];
+    const tools = buildAiTools({
+      markdown,
+      getMeta: () => structuredClone(defaultMeta),
+      getTheme: () => theme,
+      onUpdateMeta: () => undefined,
+      onUpdateTheme: () => undefined,
+      onSetHistory: update => { history = typeof update === 'function' ? update(history) : update; },
+      getHistory: () => history,
+      getAiSessionSnapshotState: () => ({ isNewSession: true, snapshotCreated }),
+      markAiSessionSnapshotCreated: () => { snapshotCreated = true; },
+      onStartDiffReview: session => { markdown = session.modifiedText; return Promise.resolve({ markdown: session.modifiedText, acceptedCount: 1, rejectedCount: 0, cancelled: false }); },
+      onCancelDiffReview: () => undefined,
+    });
+    const editTool = tools.find(tool => tool.definition.function.name === 'edit_markdown_content')!;
+
+    const result = await editTool.handler({ operations: [{ op: 'replace', content: '新正文', range: { startLine: 2, endLine: 2 } }] });
+
+    expect(history).toHaveLength(1);
+    expect(snapshotCreated).toBe(false);
+    expect(result).not.toContain('AI 自动版本快照');
+  });
+
+  it('saves without a version by default and creates a tool version when versionNote is provided', async () => {
+    const onSaveDocument = vi.fn(async (options?: { createVersion?: boolean }) => ({
+      saved: true,
+      versionCreated: options?.createVersion === true,
+    }));
+    const theme = structuredClone(getRegisteredThemes()[0]);
+    const history: DocumentHistoryEntry[] = [{
+      id: 'v1',
+      versionId: 1,
+      creationType: 'tool',
+      reason: 'tool',
+      note: '完成初稿',
+      createdAt: '2026-11-28T10:00:00.000Z',
+      contentHash: 'hash-v1',
+      markdown: '# 初稿',
+      meta: structuredClone(defaultMeta),
+      theme,
+    }];
+    const tools = buildAiTools({
+      markdown: '# 初稿',
+      getMeta: () => structuredClone(defaultMeta),
+      getTheme: () => theme,
+      onUpdateMeta: () => undefined,
+      onUpdateTheme: () => undefined,
+      onSetHistory: () => undefined,
+      getHistory: () => history,
+      onSaveDocument,
+      onStartDiffReview: session => Promise.resolve({ markdown: session.modifiedText, acceptedCount: 0, rejectedCount: 0, cancelled: false }),
+      onCancelDiffReview: () => undefined,
+    });
+
+    const saveTool = tools.find(tool => tool.definition.function.name === 'save_document')!;
+    await expect(saveTool.handler({})).resolves.toContain('"versionCreated": false');
+    await expect(saveTool.handler({})).resolves.toContain('"saved": true');
+    await expect(saveTool.handler({ versionNote: '完成第三章' })).resolves.toContain('"versionCreated": true');
+    expect(onSaveDocument).toHaveBeenNthCalledWith(1, { createVersion: false, versionNote: undefined, creationType: 'tool' });
+    expect(onSaveDocument).toHaveBeenNthCalledWith(2, { createVersion: false, versionNote: undefined, creationType: 'tool' });
+    expect(onSaveDocument).toHaveBeenNthCalledWith(3, { createVersion: true, versionNote: '完成第三章', creationType: 'tool' });
+
+    const versionsTool = tools.find(tool => tool.definition.function.name === 'get_document_versions')!;
+    const result = JSON.parse(await versionsTool.handler({ limit: 20 })) as { total: number; versions: Array<{ creationType: string; note: string }> };
+    expect(result.total).toBe(1);
+    expect(result.versions[0].creationType).toBe('tool');
+    expect(result.versions[0].note).toBe('完成初稿');
+  });
+
+  it('reports the real save outcome instead of claiming success', async () => {
+    const theme = structuredClone(getRegisteredThemes()[0]);
+    const tools = buildAiTools({
+      markdown: '# 初稿',
+      getMeta: () => structuredClone(defaultMeta),
+      getTheme: () => theme,
+      onUpdateMeta: () => undefined,
+      onUpdateTheme: () => undefined,
+      onSetHistory: () => undefined,
+      onSaveDocument: async () => ({ saved: false, error: '拒绝访问。 (os error 5)' }),
+      onStartDiffReview: session => Promise.resolve({ markdown: session.modifiedText, acceptedCount: 0, rejectedCount: 0, cancelled: false }),
+      onCancelDiffReview: () => undefined,
+    });
+    const saveTool = tools.find(tool => tool.definition.function.name === 'save_document')!;
+    const result = JSON.parse(await saveTool.handler({ versionNote: '完成第三章' })) as {
+      success: boolean; saved: boolean; versionCreated: boolean; error: string;
+    };
+    expect(result.saved).toBe(false);
+    expect(result.success).toBe(false);
+    expect(result.versionCreated).toBe(false);
+    expect(result.error).toContain('os error 5');
+  });
   const createTools = (markdown: string, sessions: string[] = [], documentId?: string, onImportAiImage?: import('./aiAssistantService').AiToolContext['onImportAiImage']) => {
     let theme = structuredClone(getRegisteredThemes()[0]);
     let meta = structuredClone(defaultMeta);
-    const settings: DocumentSettings = { historyEnabled: true, historyIdleMinutes: 10 };
     return buildAiTools({
       markdown,
       documentId,
       onImportAiImage,
       getMeta: () => meta,
       getTheme: () => theme,
-      settings,
       onUpdateTheme: update => { theme = typeof update === 'function' ? update(theme) : update; },
       onUpdateMeta: update => { meta = typeof update === 'function' ? update(meta) : update; },
-      onUpdateSettings: () => undefined,
       onSetHistory: () => undefined,
       onStartDiffReview: session => {
         sessions.push(session.modifiedText);
@@ -113,7 +237,6 @@ describe('AI assistant setting tools', () => {
     expect(JSON.parse(await summaryTool!.handler({}))).toMatchObject({
       markdownLength: 7,
       totalLines: 2,
-      historyEnabled: true,
       outline: [{ level: 1, text: '标题', line: 1 }],
       meta: expect.any(Object),
     });
@@ -243,9 +366,7 @@ describe('AI assistant setting tools', () => {
       ...staticMetaContext,
       markdown,
       getTheme: () => theme,
-      settings: { historyEnabled: true, historyIdleMinutes: 10 },
       onUpdateTheme: () => undefined,
-      onUpdateSettings: () => undefined,
       onSetHistory: () => undefined,
       onStartDiffReview: session => {
         sessions.push(session.modifiedText);
@@ -283,9 +404,7 @@ describe('AI assistant setting tools', () => {
       ...staticMetaContext,
       markdown: '# 标题',
       getTheme: () => theme,
-      settings: { historyEnabled: true, historyIdleMinutes: 10 },
       onUpdateTheme: () => undefined,
-      onUpdateSettings: () => undefined,
       onSetHistory: () => undefined,
       onStartDiffReview: session => new Promise(resolve => {
         finishReview = () => resolve({ markdown: session.modifiedText, acceptedCount: 1, rejectedCount: 0, cancelled: false });
@@ -312,9 +431,7 @@ describe('AI assistant setting tools', () => {
       ...staticMetaContext,
       markdown,
       getTheme: () => theme,
-      settings: { historyEnabled: true, historyIdleMinutes: 10 },
       onUpdateTheme: () => undefined,
-      onUpdateSettings: () => undefined,
       onSetHistory: () => undefined,
       onStartDiffReview: session => {
         sessions.push(session.modifiedText);
@@ -334,21 +451,16 @@ describe('AI assistant setting tools', () => {
   it('preserves all changes when multiple setting tools run in sequence', async () => {
     let theme: DocumentTheme = structuredClone(getRegisteredThemes()[0]);
     let meta = structuredClone(defaultMeta);
-    let settings: DocumentSettings = { historyEnabled: false, historyIdleMinutes: 10 };
     let history: unknown[] = [];
     const tools = buildAiTools({
       markdown: '# Test',
       getMeta: () => meta,
       getTheme: () => theme,
-      settings,
       onUpdateTheme: update => {
         theme = typeof update === 'function' ? update(theme) : update;
       },
       onUpdateMeta: update => {
         meta = typeof update === 'function' ? update(meta) : update;
-      },
-      onUpdateSettings: update => {
-        settings = typeof update === 'function' ? update(settings) : update;
       },
       onSetHistory: update => {
         history = typeof update === 'function' ? update(history) : update;
@@ -527,15 +639,12 @@ describe('AI assistant setting tools', () => {
 
   it('snapshots the latest theme and skips history when Markdown is unchanged', async () => {
     let theme: DocumentTheme = structuredClone(getRegisteredThemes()[0]);
-    let settings: DocumentSettings = { historyEnabled: false, historyIdleMinutes: 10 };
     let history: DocumentHistoryEntry[] = [];
     const tools = buildAiTools({
       ...staticMetaContext,
       markdown: '# 标题\n正文',
       getTheme: () => theme,
-      settings,
       onUpdateTheme: update => { theme = typeof update === 'function' ? update(theme) : update; },
-      onUpdateSettings: update => { settings = typeof update === 'function' ? update(settings) : update; },
       onSetHistory: update => { history = typeof update === 'function' ? update(history) : update; },
       onStartDiffReview: session => Promise.resolve({ markdown: session.modifiedText, acceptedCount: 1, rejectedCount: 0, cancelled: false }),
       onCancelDiffReview: () => undefined,
@@ -545,14 +654,16 @@ describe('AI assistant setting tools', () => {
 
     await expect(editTool.handler({ operations: [{ op: 'replace', content: '正文', range: { startLine: 2, endLine: 2 } }] }))
       .resolves.toBe('正文内容与原文档完全一致，无需进行变更。');
-    expect(settings.historyEnabled).toBe(false);
     expect(history).toEqual([]);
 
     await styleTool.handler({ primaryColor: '#0b2545' });
     await editTool.handler({ operations: [{ op: 'replace', content: '改写后的正文', range: { startLine: 2, endLine: 2 } }] });
 
-    expect(settings.historyEnabled).toBe(true);
     expect(history).toHaveLength(1);
+    expect(history[0].creationType).toBe('system');
+    expect(history[0].reason).toBe('system');
+    expect(history[0].note).toBe('AI 编辑前自动保存');
+    expect(history[0].versionId).toBe(1);
     expect(history[0].theme.style.primaryColor).toBe('#0b2545');
     expect(history[0].markdown).toBe('# 标题\n正文');
   });
@@ -672,9 +783,7 @@ describe('AI assistant setting tools', () => {
       ...staticMetaContext,
       markdown: '# Test',
       getTheme: () => theme,
-      settings: { historyEnabled: true, historyIdleMinutes: 10 },
       onUpdateTheme: update => { theme = typeof update === 'function' ? update(theme) : update; },
-      onUpdateSettings: () => undefined,
       onSetHistory: () => undefined,
       onStartDiffReview: session => Promise.resolve({ markdown: session.modifiedText, acceptedCount: 1, rejectedCount: 0, cancelled: false }),
       onCancelDiffReview: () => undefined,
@@ -726,9 +835,7 @@ describe('AI assistant setting tools', () => {
       ...staticMetaContext,
       markdown: '# Test',
       getTheme: () => theme,
-      settings: { historyEnabled: true, historyIdleMinutes: 10 },
       onUpdateTheme: update => { theme = typeof update === 'function' ? update(theme) : update; },
-      onUpdateSettings: () => undefined,
       onSetHistory: () => undefined,
       onStartDiffReview: session => Promise.resolve({ markdown: session.modifiedText, acceptedCount: 1, rejectedCount: 0, cancelled: false }),
       onCancelDiffReview: () => undefined,

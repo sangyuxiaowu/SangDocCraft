@@ -1,5 +1,3 @@
-import { DocumentHistoryEntry, DocumentSettings, DocumentTheme } from '../types';
-
 export type AiReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh';
 
 export interface AiModelConfig {

@@ -2,14 +2,24 @@ import { describe, expect, it } from 'vitest';
 import { getRegisteredThemes } from '../themes/themeRegistry';
 import { DEFAULT_DOCUMENT_META } from '../data/defaultDocumentMeta';
 import type { DocumentHistoryEntry } from '../types';
-import { appendUniqueHistory, createHistoryEntry } from './documentHistory';
+import { appendUniqueHistory, createHistoryEntry, getNextVersionId } from './documentHistory';
 
 describe('document history', () => {
-  it('does not duplicate unchanged snapshots', async () => {
+  it('deduplicates system snapshots but preserves manual and tool versions', async () => {
     const theme = getRegisteredThemes()[0];
-    const first = await createHistoryEntry('# 文档', DEFAULT_DOCUMENT_META, theme, 'idle');
-    const second = await createHistoryEntry('# 文档', DEFAULT_DOCUMENT_META, theme, 'manual');
-    expect(appendUniqueHistory([first], second)).toEqual([first]);
+    const first = await createHistoryEntry('# 文档', DEFAULT_DOCUMENT_META, theme, 'idle', 1);
+    const unchangedIdle = await createHistoryEntry('# 文档', DEFAULT_DOCUMENT_META, theme, 'idle', 2);
+    expect(appendUniqueHistory([first], unchangedIdle)).toEqual([first]);
+
+    const manual = await createHistoryEntry('# 文档', DEFAULT_DOCUMENT_META, theme, 'manual', 2, '首轮定稿');
+    expect(appendUniqueHistory([first], manual)).toEqual([first, manual]);
+  });
+
+  it('increments built-in version ids', async () => {
+    const theme = getRegisteredThemes()[0];
+    const first = await createHistoryEntry('# 文档', DEFAULT_DOCUMENT_META, theme, 'manual', 1);
+    const ai = await createHistoryEntry('# 文档', DEFAULT_DOCUMENT_META, theme, 'system', 2);
+    expect(getNextVersionId([first, ai])).toBe(3);
   });
 
   it('keeps the newest snapshots within the limit', async () => {

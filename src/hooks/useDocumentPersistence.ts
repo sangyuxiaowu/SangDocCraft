@@ -1,15 +1,30 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import type { DocumentAsset, DocumentHistoryEntry, DocumentMeta, DocumentSettings, DocumentTheme, SangDocument } from '../types';
+import type { DocumentAsset, DocumentHistoryCreationType, DocumentHistoryEntry, DocumentMeta, DocumentTheme, SangDocument } from '../types';
 import { modal } from '../utils/modalDialog';
 import { listChatSessions } from '../utils/imageRepository';
 import { collectImageReferences } from '../utils/imageReferences';
 import { downloadSangDocument, ensureFilePermission, getDocumentSaveErrorMessage, pickBrowserSaveFile, saveSangDocument, writeBrowserDocument } from '../utils/documentFileOperations';
 import { rememberBrowserFile, type BrowserDocumentFile } from '../utils/browserDocumentStore';
-import { appendUniqueHistory, createHistoryEntry } from '../utils/documentHistory';
+import { appendUniqueHistory, createHistoryEntry, getNextVersionId } from '../utils/documentHistory';
 import { deleteDraft, saveDraft, markDraftSaved, CURRENT_DRAFT_FORMAT_VERSION } from '../utils/draftStore';
 import { addRecentDocument, type RecentDocumentItem } from '../utils/recentDocumentsStore';
 import { isTauriEnvironment } from '../utils/tauriHelper';
-import { AiAssistantBusyError, type AiDocumentData } from '../utils/aiDocumentStorage';
+import { type AiDocumentData } from '../utils/aiDocumentStorage';
+
+export interface DocumentSaveOptions {
+  createVersion?: boolean;
+  versionNote?: string;
+  creationType?: DocumentHistoryCreationType;
+}
+
+export interface DocumentSaveResult {
+  /** 是否真的把内容写进了 .sdc / 浏览器文件 / 草稿 */
+  saved: boolean;
+  /** 实际写入的目标：桌面端是文件路径，浏览器端是文件句柄 id */
+  path?: string;
+  error?: string;
+  versionCreated?: boolean;
+}
 
 interface DocumentPersistenceOptions {
   hasActiveDocument: boolean;
@@ -17,7 +32,6 @@ interface DocumentPersistenceOptions {
   documentCreatedAt: string;
   documentPath?: string;
   browserFile?: BrowserDocumentFile;
-  documentSettings: DocumentSettings;
   isDocumentDirty: boolean;
   history: DocumentHistoryEntry[];
   markdown: string;
@@ -36,18 +50,17 @@ interface DocumentPersistenceOptions {
 }
 
 export function useDocumentPersistence({
-  hasActiveDocument, documentId, documentCreatedAt, documentPath, browserFile, documentSettings, isDocumentDirty,
+  hasActiveDocument, documentId, documentCreatedAt, documentPath, browserFile, isDocumentDirty,
   history, markdown, meta, theme, assets, setDocumentPath, setBrowserFile, setHistory,
   setIsDocumentDirty, setRecentDocuments, refreshUnsavedDrafts, aiRevision, aiBusy, getAiDocumentData,
 }: DocumentPersistenceOptions) {
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'unsaved'>('saved');
   const [saveError, setSaveError] = useState<string | null>(null);
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
-  const [autoSaveRetry, setAutoSaveRetry] = useState(0);
-  const saveDocumentHandlerRef = useRef<(saveAs?: boolean) => Promise<void>>(async () => {});
-  const currentSaveSnapshotRef = useRef({ documentId, markdown, meta, theme, documentSettings, history, assets, aiRevision });
-  currentSaveSnapshotRef.current = { documentId, markdown, meta, theme, documentSettings, history, assets, aiRevision };
-  const getSaveSnapshot = (savedHistory = history) => ({ documentId, markdown, meta, theme, documentSettings, history: savedHistory, assets, aiRevision });
+  const saveDocumentHandlerRef = useRef<(saveAs?: boolean, saveOptions?: DocumentSaveOptions) => Promise<DocumentSaveResult>>(async () => ({ saved: false }));
+  const currentSaveSnapshotRef = useRef({ documentId, markdown, meta, theme, history, assets, aiRevision });
+  currentSaveSnapshotRef.current = { documentId, markdown, meta, theme, history, assets, aiRevision };
+  const getSaveSnapshot = (savedHistory = history) => ({ documentId, markdown, meta, theme, history: savedHistory, assets, aiRevision });
   const activeSaveSnapshotRef = useRef<ReturnType<typeof getSaveSnapshot> | null>(null);
   const pendingSaveWriteRef = useRef(Promise.resolve());
   const closingDocumentRef = useRef(false);
@@ -59,8 +72,17 @@ export function useDocumentPersistence({
   const isCurrentSave = (snapshot: ReturnType<typeof getSaveSnapshot>) => {
     const current = currentSaveSnapshotRef.current;
     return !closingDocumentRef.current && current.documentId === snapshot.documentId && current.markdown === snapshot.markdown
-      && current.meta === snapshot.meta && current.theme === snapshot.theme
-      && current.documentSettings === snapshot.documentSettings && current.history === snapshot.history
+      && current.meta === snapshot.meta && current.theme === snapshot.theme && current.history === snapshot.history
+      && current.assets === snapshot.assets && current.aiRevision === snapshot.aiRevision;
+  };
+  /**
+   * 保存过程中自己会追加版本并 setHistory，history 的引用必然变新；
+   * 因此判断“文档本身是否已切换/内容是否过期”只看文档身份与内容，不比较 history。
+   */
+  const isSameDocumentState = (snapshot: ReturnType<typeof getSaveSnapshot>) => {
+    const current = currentSaveSnapshotRef.current;
+    return !closingDocumentRef.current && current.documentId === snapshot.documentId
+      && current.markdown === snapshot.markdown && current.meta === snapshot.meta && current.theme === snapshot.theme
       && current.assets === snapshot.assets && current.aiRevision === snapshot.aiRevision;
   };
   const finishSave = (snapshot: ReturnType<typeof getSaveSnapshot>) => {
@@ -74,6 +96,15 @@ export function useDocumentPersistence({
     setIsDocumentDirty(false);
     setSaveStatus('saved');
     setLastSavedAt(new Date().toLocaleTimeString('zh-CN', { hour12: false }));
+  };
+  /**
+   * 版本必须在写盘成功之后才提交到内存历史：写盘失败或用户取消另存为时，
+   * 不能留下一条文件里并不存在的版本记录。
+   * 同时镜像 history，避免 setHistory 尚未重渲染时 finishSave 把成功保存误判为过期。
+   */
+  const commitHistory = (nextHistory: DocumentHistoryEntry[]) => {
+    setHistory(nextHistory);
+    currentSaveSnapshotRef.current = { ...currentSaveSnapshotRef.current, history: nextHistory };
   };
 
   useEffect(() => {
@@ -94,7 +125,6 @@ export function useDocumentPersistence({
       markdown,
       meta,
       theme,
-      settings: documentSettings,
       history: documentHistory,
       chatSessions: await listChatSessions(documentId),
       aiData: await getAiDocumentData(documentId),
@@ -102,7 +132,11 @@ export function useDocumentPersistence({
     };
   };
 
-  const handleSaveDocument = async (saveAs = false) => {
+  /**
+   * 普通保存：只把当前内容写进文件/草稿，不弹备注框、不动版本历史。
+   * 需要留版本时走 `handleCreateVersion` 或由调用方显式传入 `createVersion`。
+   */
+  const handleSaveDocument = async (saveAs = false, saveOptions?: DocumentSaveOptions): Promise<DocumentSaveResult> => {
     setSaveStatus('saving');
     let snapshot = getSaveSnapshot();
     activeSaveSnapshotRef.current = snapshot;
@@ -112,24 +146,36 @@ export function useDocumentPersistence({
         : undefined;
       if (!isTauriEnvironment() && saveAs && !browserHandle) {
         setSaveStatus(isDocumentDirty ? 'unsaved' : 'saved');
-        return;
+        return { saved: false };
       }
       if (browserHandle) await ensureFilePermission(browserHandle, 'readwrite');
       let nextHistory = history;
-      if (documentSettings.historyEnabled) {
-        nextHistory = appendUniqueHistory(history, await createHistoryEntry(markdown, meta, theme, 'manual'));
-        if (!isCurrentSave(snapshot)) {
-          finishSave(snapshot);
-          return;
+      let versionCreated = false;
+
+      if (saveOptions?.createVersion === true) {
+        // 只算出候选条目，先不写进 state：写盘失败时不能留下未保存的版本。
+        const candidate = appendUniqueHistory(history, await createHistoryEntry(
+          markdown, meta, theme,
+          saveOptions.creationType ?? 'tool',
+          getNextVersionId(history),
+          saveOptions.versionNote?.trim() || undefined,
+        ));
+        if (candidate !== history) {
+          nextHistory = candidate;
+          versionCreated = true;
         }
-        setHistory(nextHistory);
-        snapshot = getSaveSnapshot(nextHistory);
-        activeSaveSnapshotRef.current = snapshot;
       }
+      if (!isSameDocumentState(snapshot)) {
+        finishSave(snapshot);
+        return { saved: false };
+      }
+      snapshot = getSaveSnapshot(nextHistory);
+      activeSaveSnapshotRef.current = snapshot;
       if (browserHandle) {
         await queueSaveWrite(async () => writeBrowserDocument(await buildCurrentDocument(nextHistory), browserHandle));
         const savedFile = await rememberBrowserFile(browserHandle);
-        if (currentSaveSnapshotRef.current.documentId !== snapshot.documentId) return;
+        if (currentSaveSnapshotRef.current.documentId !== snapshot.documentId) return { saved: true, versionCreated };
+        if (versionCreated) commitHistory(nextHistory);
         setBrowserFile(savedFile);
         finishSave(snapshot);
         if (isCurrentSave(snapshot)) await queueSaveWrite(() => deleteDraft(documentId));
@@ -137,7 +183,7 @@ export function useDocumentPersistence({
           title: meta.title || '未命名文档', fileHandleId: savedFile.id, fileName: browserHandle.name,
         }));
         await refreshUnsavedDrafts();
-        return;
+        return { saved: true, path: savedFile.id, versionCreated };
       }
       if (!isTauriEnvironment()) {
         // Web 模式：仅保存内容至本地数据库 (IndexedDB 草稿)，不触发文件下载（导出时才会下载）
@@ -150,22 +196,23 @@ export function useDocumentPersistence({
           markdown,
           meta,
           theme,
-          settings: documentSettings,
           history: nextHistory,
           aiData: await getAiDocumentData(documentId),
           savedToSdc: false,
         }));
+        if (versionCreated) commitHistory(nextHistory);
         finishSave(snapshot);
         if (isCurrentSave(snapshot)) await refreshUnsavedDrafts();
-        return;
+        return { saved: true, versionCreated };
       }
       const savedPath = await queueSaveWrite(async () => saveSangDocument(await buildCurrentDocument(nextHistory), saveAs ? undefined : documentPath));
       if (!savedPath) {
-        if (isCurrentSave(snapshot)) setSaveStatus(isDocumentDirty ? 'unsaved' : 'saved');
-        return;
+        setSaveStatus(isDocumentDirty ? 'unsaved' : 'saved');
+        return { saved: false };
       }
-      if (currentSaveSnapshotRef.current.documentId !== snapshot.documentId) return;
+      if (currentSaveSnapshotRef.current.documentId !== snapshot.documentId) return { saved: true, versionCreated };
       setDocumentPath(savedPath);
+      if (versionCreated) commitHistory(nextHistory);
       finishSave(snapshot);
       if (isCurrentSave(snapshot)) await queueSaveWrite(() => deleteDraft(documentId));
       const updated = addRecentDocument({
@@ -173,10 +220,11 @@ export function useDocumentPersistence({
         path: savedPath,
       });
       setRecentDocuments(updated);
+      return { saved: true, path: savedPath, versionCreated };
     } catch (error) {
-      if (currentSaveSnapshotRef.current.documentId !== snapshot.documentId) return;
+      if (currentSaveSnapshotRef.current.documentId !== snapshot.documentId) return { saved: false };
       setSaveStatus('unsaved');
-      const message = error instanceof AiAssistantBusyError ? 'AI 助手正在运行，请等待完成后再保存文档。' : getDocumentSaveErrorMessage(error);
+      const message = getDocumentSaveErrorMessage(error);
       setSaveError(message);
       const shouldSaveAs = await modal.confirm({
         title: '保存文档失败',
@@ -186,11 +234,33 @@ export function useDocumentPersistence({
         variant: 'warning',
       });
       if (shouldSaveAs && currentSaveSnapshotRef.current.documentId === snapshot.documentId) {
-        await saveDocumentHandlerRef.current(true);
+        // 另存为是原保存的替代路径：要把原来的 saveOptions(尤其是 createVersion/versionNote)带过去，
+        // 否则工具带备注保存失败后另存为，文件是存下来了，但版本没建。
+        return await saveDocumentHandlerRef.current(true, saveOptions);
       }
+      return { saved: false, error: message };
     }
   };
   saveDocumentHandlerRef.current = handleSaveDocument;
+
+  /**
+   * 仅在版本管理界面显式触发：先问备注，再保存，且写盘成功后才提交这条版本。
+   * 普通保存（顶栏保存 / Ctrl+S / 另存为）不经过这里，也不会弹任何备注框。
+   */
+  const handleCreateVersion = async (): Promise<DocumentSaveResult> => {
+    const note = await modal.prompt({
+      title: `保存文档版本 ${getNextVersionId(history)}`,
+      message: '可填写版本备注；备注可以留空。',
+      confirmText: '保存版本',
+      cancelText: '取消',
+    });
+    if (note === null) return { saved: false };
+    return handleSaveDocument(false, {
+      createVersion: true,
+      versionNote: note.trim() || undefined,
+      creationType: 'manual',
+    });
+  };
 
   const handleExportSdc = async () => {
     const snapshot = getSaveSnapshot();
@@ -225,7 +295,6 @@ export function useDocumentPersistence({
           markdown,
           meta,
           theme,
-          settings: documentSettings,
           history,
           aiData: await getAiDocumentData(documentId),
           savedToSdc: false,
@@ -262,10 +331,9 @@ export function useDocumentPersistence({
         }).catch((error) => {
           if (currentSaveSnapshotRef.current.documentId === snapshot.documentId) {
             setSaveStatus('unsaved');
-            if (error instanceof AiAssistantBusyError) setAutoSaveRetry(retry => retry + 1);
-            else setSaveError(getDocumentSaveErrorMessage(error));
+            setSaveError(getDocumentSaveErrorMessage(error));
           }
-          if (!(error instanceof AiAssistantBusyError)) console.error('Auto-save failed:', error);
+          console.error('Auto-save failed:', error);
         });
       } else {
         void queueSaveWrite(async () => saveDraft({
@@ -277,7 +345,6 @@ export function useDocumentPersistence({
           markdown,
           meta,
           theme,
-          settings: documentSettings,
           history,
           aiData: await getAiDocumentData(documentId),
           savedToSdc: false,
@@ -287,65 +354,16 @@ export function useDocumentPersistence({
         }).catch((error) => {
           if (currentSaveSnapshotRef.current.documentId === snapshot.documentId) {
             setSaveStatus('unsaved');
-            if (error instanceof AiAssistantBusyError) setAutoSaveRetry(retry => retry + 1);
-            else setSaveError(getDocumentSaveErrorMessage(error));
+            setSaveError(getDocumentSaveErrorMessage(error));
           }
-          if (!(error instanceof AiAssistantBusyError)) console.error('Auto-save failed:', error);
+          console.error('Auto-save failed:', error);
         });
       }
     }, 1500);
     return () => window.clearTimeout(timer);
-  }, [hasActiveDocument, documentId, documentCreatedAt, documentPath, browserFile, documentSettings, markdown, meta, theme, history, assets, isDocumentDirty, aiRevision, aiBusy, autoSaveRetry]);
+  }, [hasActiveDocument, documentId, documentCreatedAt, documentPath, browserFile, markdown, meta, theme, history, assets, isDocumentDirty, aiRevision, aiBusy]);
 
-  useEffect(() => {
-    if (!hasActiveDocument || !documentSettings.historyEnabled || aiBusy) return;
-    const timer = window.setTimeout(() => {
-      const snapshot = getSaveSnapshot();
-      void createHistoryEntry(markdown, meta, theme, 'idle').then((entry) => {
-        if (!isCurrentSave(snapshot)) return;
-        const nextHistory = appendUniqueHistory(history, entry);
-        setHistory(nextHistory);
-        if (((isTauriEnvironment() && documentPath) || browserFile) && nextHistory !== history) {
-          void queueSaveWrite(async () => {
-            if (browserFile) {
-              await ensureFilePermission(browserFile.handle, 'readwrite', false);
-              await writeBrowserDocument(await buildCurrentDocument(nextHistory), browserFile.handle);
-            } else {
-              await saveSangDocument(await buildCurrentDocument(nextHistory), documentPath);
-            }
-          }).catch((error) => {
-            if (currentSaveSnapshotRef.current.documentId === snapshot.documentId) {
-              setSaveStatus('unsaved');
-              if (error instanceof AiAssistantBusyError) { setIsDocumentDirty(true); setAutoSaveRetry(retry => retry + 1); }
-              else setSaveError(getDocumentSaveErrorMessage(error));
-            }
-            if (!(error instanceof AiAssistantBusyError)) console.error('History save failed:', error);
-          });
-        } else if (nextHistory !== history) {
-          void queueSaveWrite(async () => saveDraft({
-            formatVersion: CURRENT_DRAFT_FORMAT_VERSION,
-            documentId,
-            createdAt: documentCreatedAt,
-            updatedAt: new Date().toISOString(),
-            markdown,
-            meta,
-            theme,
-            settings: documentSettings,
-            history: nextHistory,
-            aiData: await getAiDocumentData(documentId),
-          })).catch((error) => {
-            if (currentSaveSnapshotRef.current.documentId === snapshot.documentId) {
-              setSaveStatus('unsaved');
-              if (error instanceof AiAssistantBusyError) { setIsDocumentDirty(true); setAutoSaveRetry(retry => retry + 1); }
-              else setSaveError(getDocumentSaveErrorMessage(error));
-            }
-            if (!(error instanceof AiAssistantBusyError)) console.error('History save failed:', error);
-          });
-        }
-      });
-    }, documentSettings.historyIdleMinutes * 60_000);
-    return () => window.clearTimeout(timer);
-  }, [hasActiveDocument, documentSettings.historyEnabled, documentSettings.historyIdleMinutes, markdown, meta, theme, browserFile, documentPath, aiRevision, aiBusy]);
+
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -356,7 +374,7 @@ export function useDocumentPersistence({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [hasActiveDocument, documentId, documentPath, browserFile, documentCreatedAt, documentSettings, markdown, meta, theme, history, assets, aiRevision]);
+  }, [hasActiveDocument, documentId, documentPath, browserFile, documentCreatedAt, markdown, meta, theme, history, assets, aiRevision]);
 
-  return { saveStatus, saveError, lastSavedAt, handleSaveDocument, handleSaveAs: () => handleSaveDocument(true), handleExportSdc, prepareCloseDocument };
+  return { saveStatus, saveError, lastSavedAt, handleSaveDocument, handleSaveAs: () => handleSaveDocument(true), handleCreateVersion, handleExportSdc, prepareCloseDocument };
 }

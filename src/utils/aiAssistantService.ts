@@ -1,5 +1,4 @@
 import { 
-  DocumentSettings, 
   DocumentTheme,
   DocumentMeta,
   CoverConfig,
@@ -17,6 +16,8 @@ import {
   DiffReviewSession 
 } from '../types/ai';
 import type { SetStateAction } from 'react';
+import type { DocumentHistoryEntry } from '../types';
+import type { DocumentSaveOptions, DocumentSaveResult } from '../hooks/useDocumentPersistence';
 import { AI_TOOL_DEFINITIONS } from './aiToolDefinitions';
 import { 
   FOOTER_FIELDS,
@@ -40,7 +41,7 @@ import {
   type ThemeSection
 } from './aiToolFieldSpecs';
 import { createDiffHunks } from './diffUtils';
-import { appendUniqueHistory, createHistoryEntry } from './documentHistory';
+import { appendUniqueHistory, createHistoryEntry, getNextVersionId } from './documentHistory';
 import { getTocLevelStyles, getTocTitleFont } from './documentStructure';
 import { listDocumentAssets, listLibraryAssets } from './imageRepository';
 import { BUILTIN_HTML_TEMPLATES, buildHtmlTemplateBlock, loadHtmlTemplates, saveHtmlTemplates } from './htmlTemplateStore';
@@ -99,11 +100,15 @@ export interface AiToolContext {
   getMeta: () => DocumentMeta;
   /** 读取当前真实主题（App 侧的 ref 实时值）：工具必须以它为基线，避免闭包里的旧快照覆盖用户改动 */
   getTheme: () => DocumentTheme;
-  settings: DocumentSettings;
   onUpdateMeta: (update: SetStateAction<DocumentMeta>) => void;
   onUpdateTheme: (update: SetStateAction<DocumentTheme>) => void;
-  onUpdateSettings: (update: SetStateAction<DocumentSettings>) => void;
   onSetHistory: React.Dispatch<React.SetStateAction<any[]>>;
+  /** 新 AI 会话首次编辑文档时的内存级快照状态；切换已存在会话时不得创建系统快照。 */
+  getAiSessionSnapshotState?: () => { isNewSession: boolean; snapshotCreated: boolean };
+  markAiSessionSnapshotCreated?: () => void;
+  getHistory?: () => DocumentHistoryEntry[];
+  /** 保存文档并返回真实结果（写盘失败、另存为被取消都不能谎报成功）。 */
+  onSaveDocument?: (saveOptions?: DocumentSaveOptions) => Promise<DocumentSaveResult>;
   onStartDiffReview: (session: DiffReviewSession) => Promise<DiffReviewResult>;
   onCancelDiffReview: () => void;
 }
@@ -273,7 +278,6 @@ function verifySubFields(
 
 export function buildAiTools(context: AiToolContext): AiToolRuntime[] {
   let currentMarkdown = context.markdown;
-  let currentSettings = context.settings;
 
   const submitMarkdownEdit = async (newMarkdown: string, description: string): Promise<string> => {
     const hunks = createDiffHunks(currentMarkdown, newMarkdown);
@@ -282,16 +286,43 @@ export function buildAiTools(context: AiToolContext): AiToolRuntime[] {
       return '正文内容与原文档完全一致，无需进行变更。';
     }
 
-    let historyNotice = '';
-    if (!currentSettings.historyEnabled) {
-      currentSettings = { ...currentSettings, historyEnabled: true };
-      context.onUpdateSettings(settings => ({ ...settings, historyEnabled: true }));
-      historyNotice = '（已自动开启版本历史记录并为原文档创建了安全存档快照）';
+    // 规则：仅当当前会话是新建会话且该会话尚未保存过 AI 编辑前快照时创建一次。
+    // 此快照只追加到内存 history，不触发文档保存；切换到已有会话不会命中此分支。
+    const sessionSnapshotState = context.getAiSessionSnapshotState?.();
+    const shouldCreateSnapshot = sessionSnapshotState
+      ? sessionSnapshotState.isNewSession && !sessionSnapshotState.snapshotCreated
+      : true;
+
+    let snapshotAdded = false;
+    if (shouldCreateSnapshot) {
+      // 同一轮里主题可能已被前面的调用改过，快照必须记录最新主题，否则回滚会带回旧样式。
+      const snapshot = await createHistoryEntry(
+        currentMarkdown,
+        context.getMeta(),
+        context.getTheme(),
+        'system',
+        undefined,
+        'AI 编辑前自动保存',
+      );
+      const baseHistory = context.getHistory?.();
+      if (baseHistory) {
+        // 去重命中时 appendUniqueHistory 会原样返回旧数组：此时快照并未写入，
+        // 不能标记“本会话已建过快照”，否则该会话后续编辑永远补不上快照。
+        const entry = { ...snapshot, versionId: getNextVersionId(baseHistory) };
+        const nextHistory = appendUniqueHistory(baseHistory, entry);
+        snapshotAdded = nextHistory !== baseHistory;
+        if (snapshotAdded) context.onSetHistory(nextHistory);
+      } else {
+        // 没有读取 history 的能力时无法判断去重是否命中，沿用旧行为：视为已建快照。
+        context.onSetHistory(prev => appendUniqueHistory(prev, { ...snapshot, versionId: getNextVersionId(prev) }));
+        snapshotAdded = true;
+      }
+      if (snapshotAdded) context.markAiSessionSnapshotCreated?.();
     }
 
-    // 同一轮里主题可能已被前面的调用改过，快照必须记录最新主题，否则回滚会带回旧样式。
-    const snapshot = await createHistoryEntry(currentMarkdown, context.getMeta(), context.getTheme(), 'manual');
-    context.onSetHistory(prev => appendUniqueHistory(prev, snapshot));
+    const historyNotice = snapshotAdded
+      ? '（已为原文档创建 AI 自动版本快照）'
+      : '';
 
     const reviewResult = await context.onStartDiffReview({
       id: `diff-${Date.now()}`,
@@ -414,11 +445,65 @@ export function buildAiTools(context: AiToolContext): AiToolRuntime[] {
       }
     },
     {
+      definition: AI_TOOL_DEFINITIONS.save_document,
+      handler: async (args) => {
+        if (args.versionNote !== undefined && (typeof args.versionNote !== 'string' || args.versionNote.length > 500)) {
+          throw new AiToolExecutionError('invalid_arguments', 'versionNote 必须是不超过 500 字符的字符串。');
+        }
+        if (!context.onSaveDocument) {
+          throw new AiToolExecutionError('system_failure', '当前环境不支持保存文档。');
+        }
+        const versionNote = typeof args.versionNote === 'string' ? args.versionNote.trim() : '';
+        const result = await context.onSaveDocument({
+          createVersion: versionNote.length > 0,
+          versionNote: versionNote || undefined,
+          creationType: 'tool',
+        });
+        if (!result.saved) {
+          // 写盘失败或用户在另存为里取消：如实回报，不要谎报已保存。
+          return JSON.stringify({
+            success: false,
+            saved: false,
+            versionCreated: false,
+            versionNote: versionNote || undefined,
+            error: result.error || '保存未完成：写入被取消或失败。',
+          }, null, 2);
+        }
+        return JSON.stringify({
+          success: true,
+          saved: true,
+          versionCreated: result.versionCreated === true,
+          versionNote: versionNote || undefined,
+        }, null, 2);
+      }
+    },
+    {
+      definition: AI_TOOL_DEFINITIONS.get_document_versions,
+      handler: async (args) => {
+        if (args.limit !== undefined && (!Number.isInteger(args.limit) || Number(args.limit) < 1 || Number(args.limit) > 100)) {
+          throw new AiToolExecutionError('invalid_arguments', 'limit 必须是 1 到 100 的整数。');
+        }
+        const limit = typeof args.limit === 'number' ? args.limit : 20;
+        const history = (context.getHistory?.() ?? []).slice().reverse().slice(0, limit);
+        return JSON.stringify({
+          total: context.getHistory?.().length ?? history.length,
+          versions: history.map(entry => ({
+            versionId: entry.versionId ?? null,
+            creationType: entry.creationType ?? (entry.reason === 'manual' ? 'manual' : 'system'),
+            reason: entry.reason,
+            createdAt: entry.createdAt,
+            note: entry.note ?? null,
+            metaVersion: entry.meta.version || null,
+            contentHash: entry.contentHash,
+          })),
+        }, null, 2);
+      }
+    },
+    {
       definition: AI_TOOL_DEFINITIONS.get_document_summary,
       handler: async () => JSON.stringify({
         markdownLength: currentMarkdown.length,
         totalLines: getMarkdownLines(currentMarkdown).length,
-        historyEnabled: currentSettings.historyEnabled,
         outline: getMarkdownOutline(currentMarkdown),
         meta: context.getMeta()
       }, null, 2)

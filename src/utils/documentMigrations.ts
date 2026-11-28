@@ -116,14 +116,23 @@ function extractEmbeddedMeta(theme: unknown): unknown {
 }
 
 function migrateHistoryEntry(entry: VersionedDocumentData['history'][number], themeVersion: number): DocumentHistoryEntry {
+  // versionId / note 是版本管理新增的字段：迁移时只做校验和透传，不能丢，
+  // 否则重载后版本号会重新从 1 开始、用户填写的备注也会消失。
+  const versionId = typeof entry.versionId === 'number' && Number.isInteger(entry.versionId) && entry.versionId > 0
+    ? entry.versionId
+    : undefined;
+  const note = typeof entry.note === 'string' && entry.note.trim() ? entry.note.trim() : undefined;
   return {
     id: typeof entry.id === 'string' ? entry.id : crypto.randomUUID(),
     createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : new Date().toISOString(),
-    reason: entry.reason === 'manual' ? 'manual' : 'idle',
+    creationType: entry.reason === 'manual' ? 'manual' : entry.reason === 'tool' ? 'tool' : 'system',
+    reason: entry.reason === 'manual' ? 'manual' : entry.reason === 'tool' ? 'tool' : 'system',
     contentHash: typeof entry.contentHash === 'string' ? entry.contentHash : '',
     markdown: typeof entry.markdown === 'string' ? entry.markdown : '',
     meta: normalizeDocumentMeta(entry.meta ?? extractEmbeddedMeta(entry.theme)),
     theme: migrateThemeData(themeVersion, entry.theme),
+    ...(versionId === undefined ? {} : { versionId }),
+    ...(note === undefined ? {} : { note }),
   };
 }
 

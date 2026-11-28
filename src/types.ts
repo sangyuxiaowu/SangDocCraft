@@ -227,15 +227,15 @@ export interface DocumentTheme {
   mermaid?: MermaidConfig;
 }
 
-export interface DocumentSettings {
-  historyEnabled: boolean;
-  historyIdleMinutes: number;
-}
+export type DocumentHistoryCreationType = 'system' | 'manual' | 'tool';
 
 export interface DocumentHistoryEntry {
   id: string;
+  versionId?: number;
+  note?: string;
+  creationType?: DocumentHistoryCreationType;
   createdAt: string;
-  reason: 'idle' | 'manual';
+  reason: DocumentHistoryCreationType | 'idle' | 'ai';
   contentHash: string;
   markdown: string;
   meta: DocumentMeta;
@@ -266,7 +266,6 @@ export interface SangDocument {
   markdown: string;
   meta: DocumentMeta;
   theme: DocumentTheme;
-  settings: DocumentSettings;
   history: DocumentHistoryEntry[];
   chatSessions: DocumentChatSession[];
   aiData?: AiDocumentData;

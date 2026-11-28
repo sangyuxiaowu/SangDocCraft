@@ -23,7 +23,6 @@ describe('SangDocCraft document package', () => {
       markdown: `# 测试\n\n![标志](@images/${asset.id})`,
       meta,
       theme: getRegisteredThemes()[0],
-      settings: { historyEnabled: true, historyIdleMinutes: 10 },
       history: [],
       chatSessions: [{
         id: 'session-1',
@@ -50,7 +49,6 @@ describe('SangDocCraft document package', () => {
       markdown: document.markdown,
       meta: document.meta,
       theme: document.theme,
-      settings: document.settings,
       history: document.history,
       chatSessions: document.chatSessions,
     });
@@ -72,7 +70,6 @@ describe('SangDocCraft document package', () => {
       markdown: '',
       meta,
       theme: getRegisteredThemes()[0],
-      settings: { historyEnabled: false, historyIdleMinutes: 10 },
       history: [],
       chatSessions: [],
       assets: [],
@@ -82,7 +79,7 @@ describe('SangDocCraft document package', () => {
   it('round-trips AI sessions and their image bytes', async () => {
     const document: SangDocument = {
       id: 'doc-ai', title: 'AI', createdAt: '', modifiedAt: '', markdown: '', meta,
-      theme: getRegisteredThemes()[0], settings: { historyEnabled: false, historyIdleMinutes: 10 },
+      theme: getRegisteredThemes()[0],
       history: [], chatSessions: [], assets: [],
       aiData: {
         snapshot: { activeSessionId: 'session-one', sessions: [{ id: 'session-one', title: '对话', updatedAt: 1, entries: [], requests: [], responseItems: [{ role: 'user', content: 'hello' }] }] },
@@ -101,7 +98,7 @@ describe('SangDocCraft document package', () => {
     const document: SangDocument = {
       id: 'doc-images', title: '图片', createdAt: '', modifiedAt: '',
       markdown: `![文档](@images/${asset.id}) ![素材](@library/${asset.id}) ![副本](@images/img-different)`,
-      meta, theme: getRegisteredThemes()[0], settings: { historyEnabled: false, historyIdleMinutes: 10 },
+      meta, theme: getRegisteredThemes()[0],
       history: [], chatSessions: [], assets: [asset, { ...asset, scope: 'library', description: '素材库图片' }, { ...asset, id: 'img-different', description: '另一张图片' }],
     };
     const restored = await unpackSangDocument(packSangDocument(document));
@@ -120,7 +117,6 @@ describe('SangDocCraft document package', () => {
       markdown: '# 旧版文档',
       meta,
       theme: getRegisteredThemes()[0],
-      settings: { historyEnabled: false, historyIdleMinutes: 10 },
       history: [],
       chatSessions: [],
       assets: [],
@@ -152,7 +148,6 @@ describe('SangDocCraft document package', () => {
       markdown: '# 测试',
       meta,
       theme: getRegisteredThemes()[0],
-      settings: { historyEnabled: true, historyIdleMinutes: 10 },
       history: [],
       chatSessions: [],
       assets: [],
@@ -166,7 +161,7 @@ describe('SangDocCraft document package', () => {
     await expect(unpackSangDocument(zipSync(files2))).rejects.toThrow('images.json');
   });
 
-  it('normalizes malformed settings instead of trusting them', async () => {
+  it('ignores the legacy settings.json that older packages still carry', async () => {
     const packed = packSangDocument({
       id: 'doc-settings',
       title: '配置文档',
@@ -175,7 +170,6 @@ describe('SangDocCraft document package', () => {
       markdown: '# 测试',
       meta,
       theme: getRegisteredThemes()[0],
-      settings: { historyEnabled: true, historyIdleMinutes: 10 },
       history: [],
       chatSessions: [],
       assets: [],
@@ -183,26 +177,40 @@ describe('SangDocCraft document package', () => {
     const files = unzipSync(packed);
     files['settings.json'] = strToU8('{"historyEnabled":"yes","historyIdleMinutes":-3}');
     const unpacked = await unpackSangDocument(zipSync(files));
-    expect(unpacked.settings).toEqual({ historyEnabled: false, historyIdleMinutes: 10 });
+    expect(unpacked).not.toHaveProperty('settings');
   });
 
-  it('falls back to default settings when a legacy package has no settings.json', async () => {
-    const files = unzipSync(packSangDocument({
-      id: 'doc-legacy',
-      title: '旧包',
-      createdAt: '2025-01-01T00:00:00.000Z',
-      modifiedAt: '2025-01-01T00:10:00.000Z',
-      markdown: '# 旧文档',
+  it('keeps version ids and notes when a package is reopened', async () => {
+    const theme = getRegisteredThemes()[0];
+    const packed = packSangDocument({
+      id: 'doc-versions',
+      title: '版本文档',
+      createdAt: '2026-11-28T00:00:00.000Z',
+      modifiedAt: '2026-11-28T01:00:00.000Z',
+      markdown: '# 当前正文',
       meta,
-      theme: getRegisteredThemes()[0],
-      settings: { historyEnabled: true, historyIdleMinutes: 30 },
-      history: [],
+      theme,
+      history: [{
+        id: 'entry-v2',
+        versionId: 2,
+        note: '完成第三章',
+        creationType: 'manual',
+        reason: 'manual',
+        createdAt: '2026-11-28T00:30:00.000Z',
+        contentHash: 'hash-v2',
+        markdown: '# 历史正文',
+        meta,
+        theme,
+      }],
       chatSessions: [],
       assets: [],
-    }));
-    delete files['settings.json'];
-    const unpacked = await unpackSangDocument(zipSync(files));
-    expect(unpacked.settings).toEqual({ historyEnabled: false, historyIdleMinutes: 10 });
+    });
+
+    const unpacked = await unpackSangDocument(packed);
+    expect(unpacked.history).toHaveLength(1);
+    expect(unpacked.history[0].versionId).toBe(2);
+    expect(unpacked.history[0].note).toBe('完成第三章');
+    expect(unpacked.history[0].creationType).toBe('manual');
   });
 
   it('rejects packages with too many entries before inflating them all', async () => {

@@ -17,15 +17,24 @@ export interface AlertDialogOptions {
   type?: 'error' | 'warning' | 'info' | 'success';
 }
 
+export interface PromptDialogOptions {
+  title?: string;
+  message: string | React.ReactNode;
+  confirmText?: string;
+  cancelText?: string;
+  defaultValue?: string;
+}
+
 export interface ModalDialogState {
   id: string;
-  mode: 'confirm' | 'alert';
+  mode: 'confirm' | 'alert' | 'prompt';
   title: string;
   message: React.ReactNode;
   confirmText: string;
   cancelText: string;
   variant: ModalVariant;
-  resolve: (value: boolean) => void;
+  resolve: (value: boolean | string | null) => void;
+  defaultValue?: string;
 }
 
 type DialogListener = (dialog: ModalDialogState | null) => void;
@@ -63,10 +72,32 @@ export const modal = {
         confirmText: opts.confirmText || '确定',
         cancelText: opts.cancelText || '取消',
         variant: opts.variant || 'primary',
-        resolve: (val: boolean) => {
+        resolve: (val: boolean | string | null) => {
           activeDialog = null;
           notify();
-          resolve(val);
+          resolve(val === true);
+        },
+      };
+      notify();
+    });
+  },
+
+  prompt(options: PromptDialogOptions | string): Promise<string | null> {
+    return new Promise<string | null>((resolve) => {
+      const opts = typeof options === 'string' ? { message: options } : options;
+      activeDialog = {
+        id: Math.random().toString(36).slice(2),
+        mode: 'prompt',
+        title: opts.title || '请输入',
+        message: opts.message,
+        confirmText: opts.confirmText || '确定',
+        cancelText: opts.cancelText || '取消',
+        variant: 'primary',
+        defaultValue: opts.defaultValue || '',
+        resolve: (val) => {
+          activeDialog = null;
+          notify();
+          resolve(typeof val === 'string' ? val : null);
         },
       };
       notify();
