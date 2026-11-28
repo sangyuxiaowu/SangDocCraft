@@ -1140,8 +1140,8 @@ export const A4Preview: React.FC<A4PreviewProps> = React.memo(function A4Preview
                 <img
                   src={headerLogoSrc}
                   alt="Header Logo"
-                  className="absolute left-[75px] z-10 object-contain pointer-events-none"
-                  style={{ top: `${header.logoTopOffset ?? 15}px`, height: `${header.logoHeight || 20}px`, width: 'auto', opacity: header.logoOpacity ?? 1 }}
+                  className="absolute z-10 object-contain pointer-events-none"
+                  style={{ left: `${pageMargins.left}mm`, top: `${header.logoTopOffset ?? 15}px`, height: `${header.logoHeight || 20}px`, width: 'auto', opacity: header.logoOpacity ?? 1 }}
                 />
               )}
 

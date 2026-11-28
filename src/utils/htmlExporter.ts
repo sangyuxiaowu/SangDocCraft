@@ -793,6 +793,7 @@ export function generateStandaloneHtml(
   <div class="a4-page cover-page-wrapper">
     ${renderWatermarkHtml(style.watermark, true, 'cover')}
     ${header.show && !header.hideOnCover ? `
+    ${header.logoUrl ? `<img src="${header.logoUrl}" style="position: absolute; left: ${theme.pageLayout?.margins?.left ?? 15}mm; top: ${header.logoTopOffset ?? 15}px; z-index: 10; height: ${header.logoHeight || 20}px; width: auto; object-fit: contain; opacity: ${header.logoOpacity ?? 1}; pointer-events: none;" alt="Header Logo" />` : ''}
     <div class="doc-header">
       <span>${resolveDynamicText(header.leftText || '', meta, { h1: '', h2: '' })}</span>
       <span class="doc-header-center">${resolveDynamicText(header.centerText || '', meta, { h1: '', h2: '' })}</span>
@@ -814,7 +815,7 @@ export function generateStandaloneHtml(
   <div class="a4-page toc-page-wrapper">
     ${renderWatermarkHtml(style.watermark, false, `toc-${chunkIdx}`)}
     ${header.show ? `
-    ${header.logoUrl ? `<img src="${header.logoUrl}" style="position: absolute; top: ${header.logoTopOffset ?? 15}px; z-index: 10; height: ${header.logoHeight || 20}px; width: auto; object-fit: contain; opacity: ${header.logoOpacity ?? 1}; pointer-events: none;" alt="Header Logo" />` : ''}
+    ${header.logoUrl ? `<img src="${header.logoUrl}" style="position: absolute; left: ${theme.pageLayout?.margins?.left ?? 15}mm; top: ${header.logoTopOffset ?? 15}px; z-index: 10; height: ${header.logoHeight || 20}px; width: auto; object-fit: contain; opacity: ${header.logoOpacity ?? 1}; pointer-events: none;" alt="Header Logo" />` : ''}
     <div class="doc-header">
       <div class="doc-header-left" style="margin-left: ${header.leftTextOffset ?? 0}px;">
         <span>${resolveDynamicText(header.leftText || '', meta, tocSection)}</span>
@@ -864,7 +865,7 @@ export function generateStandaloneHtml(
   <div class="a4-page content-page-wrapper">
     ${renderWatermarkHtml(style.watermark, false, `content-${idx}`)}
     ${showPageHeader ? `
-    ${header.logoUrl ? `<img src="${header.logoUrl}" style="position: absolute; top: ${header.logoTopOffset ?? 15}px; z-index: 10; height: ${header.logoHeight || 20}px; width: auto; object-fit: contain; opacity: ${header.logoOpacity ?? 1}; pointer-events: none;" alt="Header Logo" />` : ''}
+    ${header.logoUrl ? `<img src="${header.logoUrl}" style="position: absolute; left: ${theme.pageLayout?.margins?.left ?? 15}mm; top: ${header.logoTopOffset ?? 15}px; z-index: 10; height: ${header.logoHeight || 20}px; width: auto; object-fit: contain; opacity: ${header.logoOpacity ?? 1}; pointer-events: none;" alt="Header Logo" />` : ''}
     <div class="doc-header">
       <div class="doc-header-left" style="margin-left: ${header.leftTextOffset ?? 0}px;">
         <span>${resolveDynamicText(header.leftText || '', meta, section)}</span>
