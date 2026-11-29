@@ -33,6 +33,7 @@ import { splitExplicitPages } from './pageBreaks';
 import { extractImageDimensionSuffix } from './imageDimensions';
 import { resolveCoverList, resolveDynamicText } from './dynamicFields';
 import { splitManualTocMarkdown } from './markdownParser';
+import { flattenScopedRanges, mergeScopeDocxStyles, parseScopeDocxStyle, wrapScopedRanges, type ScopeDocxStyle } from './scopedRanges';
 
 // 公式需要先注册 marked 扩展，才能在此链路中拿到 mathInline / mathBlock token
 registerMathExtensions();
@@ -367,6 +368,10 @@ export async function createDocxBlob(markdownText: string, meta: DocumentMeta, t
   // Section children array
   const sectionsChildren: (Paragraph | Table | TableOfContents)[] = [];
 
+  // markdown 区间样式（<!--sdc:scope ...-->）在 DOCX 里按白名单翻译成段落属性
+  let activeScope: ScopeDocxStyle | null = null;
+  const scopeStack: Array<ScopeDocxStyle | null> = [];
+
   const appendListParagraphs = async (listToken: any, level = 0): Promise<void> => {
     const start = typeof listToken.start === 'number' ? listToken.start : 1;
     for (const [index, item] of (listToken.items || []).entries()) {
@@ -375,19 +380,29 @@ export async function createDocxBlob(markdownText: string, meta: DocumentMeta, t
       const nestedLists = itemTokens.filter((itemToken: any) => itemToken.type === 'list');
       const prefix = listToken.ordered ? `${start + index}. ` : '• ';
 
+      const itemIndent = activeScope?.indent
+        ? { left: activeScope.indent.left ?? 480 + level * 360, hanging: activeScope.indent.hanging, firstLine: activeScope.indent.firstLine }
+        : { left: 480 + level * 360 };
+      const itemSize = activeScope?.sizeHalfPt ?? 22;
+
       sectionsChildren.push(
         new Paragraph({
-          indent: { left: 480 + level * 360 },
-          spacing: { before: 80, after: 80 },
+          indent: itemIndent,
+          spacing: { before: activeScope?.beforeTwips ?? 80, after: activeScope?.afterTwips ?? 80, line: activeScope?.lineTwips },
           children: [
             new TextRun({
               text: prefix,
               bold: true,
               color: accentHex,
-              size: 22,
+              size: itemSize,
               font: bodyFont || docxFont,
             }),
-            ...(await createInlineRuns(inlineTokens.length > 0 ? inlineTokens : [{ type: 'text', text: item.text }], { font: bodyFont })),
+            ...(await createInlineRuns(inlineTokens.length > 0 ? inlineTokens : [{ type: 'text', text: item.text }], {
+              font: bodyFont,
+              size: activeScope?.sizeHalfPt,
+              color: activeScope?.colorHex,
+              bold: activeScope?.bold,
+            })),
           ],
         })
       );
@@ -481,10 +496,10 @@ export async function createDocxBlob(markdownText: string, meta: DocumentMeta, t
   }
 
   // 3. Parse Markdown Tokens
-  const tokens = splitExplicitPages(bodyText).flatMap((page, index) => [
+  const tokens = flattenScopedRanges(wrapScopedRanges(splitExplicitPages(bodyText).flatMap((page, index) => [
     ...(index > 0 ? [{ type: 'pagebreak', raw: '' }] : []),
     ...marked.lexer(page),
-  ]);
+  ])));
   const headingCounters = [0, 0, 0, 0];
   let manualTocSeen = false;
   let manualTocStartIndex = -1;
@@ -612,6 +627,7 @@ export async function createDocxBlob(markdownText: string, meta: DocumentMeta, t
         }
 
         const paragraphTokens = token.tokens || [{ type: 'text', text: token.text }];
+        const scopeStyle = activeScope;
         const suffixText = paragraphTokens[1]?.type === 'text' ? paragraphTokens[1].text : '';
         const imageSuffix = paragraphTokens[0]?.type === 'image' && paragraphTokens.length <= 2
           ? extractImageDimensionSuffix(suffixText)
@@ -626,9 +642,20 @@ export async function createDocxBlob(markdownText: string, meta: DocumentMeta, t
             alignment: imageAlign === 'left' ? AlignmentType.LEFT
               : imageAlign === 'right' ? AlignmentType.RIGHT
               : imageAlign === 'center' ? AlignmentType.CENTER : undefined,
-            spacing: { before: 120, after: 120, line: 320 },
-            indent: style.indentParagraph ? { firstLine: 480 } : undefined,
-            children: await createInlineRuns(paragraphTokens, { font: bodyFont }),
+            spacing: {
+              before: scopeStyle?.beforeTwips ?? 120,
+              after: scopeStyle?.afterTwips ?? 120,
+              line: scopeStyle?.lineTwips ?? 320,
+            },
+            indent: scopeStyle?.indentExplicit
+              ? (scopeStyle.indent ?? {})
+              : (style.indentParagraph ? { firstLine: 480 } : undefined),
+            children: await createInlineRuns(paragraphTokens, {
+              font: bodyFont,
+              size: scopeStyle?.sizeHalfPt,
+              color: scopeStyle?.colorHex,
+              bold: scopeStyle?.bold,
+            }),
           })
         );
         sectionsChildren.push(...createImageCaptions(paragraphTokens));
@@ -899,6 +926,21 @@ export async function createDocxBlob(markdownText: string, meta: DocumentMeta, t
             },
           })
         );
+        break;
+      }
+
+      case 'sdcScopeEnter': {
+        const parsed = parseScopeDocxStyle(token.css || '', style.fontSize);
+        if (parsed.dropped.length > 0) {
+          console.warn('[sdc:scope] DOCX 导出忽略了这些无法翻译的样式属性:', parsed.dropped.join(', '));
+        }
+        scopeStack.push(activeScope);
+        activeScope = mergeScopeDocxStyles(activeScope, parsed.style);
+        break;
+      }
+
+      case 'sdcScopeExit': {
+        activeScope = scopeStack.pop() ?? null;
         break;
       }
 

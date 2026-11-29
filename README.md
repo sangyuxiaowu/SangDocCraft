@@ -265,6 +265,27 @@ bun run build:tauri
 <!-- caption: 表格标题 -->
 ```
 
+为一段内容局部覆盖正文样式（全局样式仍是最高层，区间只覆盖列出的属性）：
+
+```markdown
+<!--sdc:scope
+h2 { margin-bottom: 6px}
+p { text-indent: 0; font-size: 9pt; line-height: 1.45; margin-bottom: 4px }
+-->
+
+## 参考文献
+
+[1] 作者. 题名[J]. 刊名, 年.
+
+<!--/sdc:scope-->
+```
+
+- 区间内仍是普通 Markdown：标题、列表、表格、图片、公式照常解析，自动编号与题注照常生效，可以跨页，也可以嵌套。
+- 样式只作用于该区间：解析时改写成 `[data-sdc-scope="…"] 选择器`，不会影响区间外的正文。
+- 包裹层使用 `display:contents`，不生成盒子，因此 margin 折叠、行高和分页测量与未包裹时一致；分页按实际渲染高度走，没有特例逻辑。
+- `display`、`position`、`width` / `height`、`overflow`、`float`、`transform`、`break-*` 等会改变文档流的属性会被剔除；`@page`、`@import`、`url()`、`position:fixed` 一并丢弃。区间样式只做排版微调。
+- 导出 Word 时按可翻译子集映射：字号、行距、首行缩进 / 悬挂缩进、段前段后、颜色、字体、粗细、对齐；其它属性会在控制台给出提示。无法用 CSS 表达的部分仍走「样式」面板的全局设置。
+
 上标和下标使用 `<sup>` 与 `<sub>`，工具栏中也有对应按钮；导出 HTML 与 Word 时均会保留上下标语义：
 
 ```html

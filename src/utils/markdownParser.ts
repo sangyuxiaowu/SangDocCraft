@@ -21,6 +21,14 @@ import { splitExplicitPages } from './pageBreaks';
 import { parseImageDimensions } from './imageDimensions';
 import { getMathRanges, registerMathExtensions } from './mathRenderer';
 import { isInfographicLang, parseInfographicFenceOptions } from './infographicRenderer';
+import {
+  SCOPE_END_MARKER,
+  buildScopeBeginMarker,
+  expandScopeMarkers,
+  getScopeMeasureCss,
+  scopeAttributeValue,
+  wrapScopedRanges,
+} from './scopedRanges';
 import { isMermaidLang, parseMermaidFenceOptions, resolveMermaidTheme, getMermaidConfig, DEFAULT_MERMAID_CUSTOM_COLORS } from './mermaidRenderer';
 import type { MermaidFenceOptions } from './mermaidRenderer';
 import type { MermaidConfig } from '../types';
@@ -279,6 +287,10 @@ export function getMarkdownBodyCss(selector: string, style: StyleConfig): string
     }
     ${selector} p { margin-bottom: 0.6em; line-height: 1.6; }
     ${selector} > p { margin-top: ${style.paragraphMarginBefore ?? 0}px; margin-bottom: ${style.paragraphMarginAfter ?? 6}px; line-height: inherit; text-indent: ${style.indentParagraph ? '2em' : '0'}; }
+    /* 区间包裹层用 display:contents 不生成盒子，但会打断 > p 子选择器，这里用零优先级 :where() 补回正文几何 */
+    ${selector} :where(section[data-sdc-range]) > :where(p) { margin-top: ${style.paragraphMarginBefore ?? 0}px; margin-bottom: ${style.paragraphMarginAfter ?? 6}px; line-height: inherit; text-indent: ${style.indentParagraph ? '2em' : '0'}; }
+    ${selector} :where(section[data-sdc-range] > :first-child) { margin-top: 0 !important; }
+    ${selector} :where(section[data-sdc-range] > :last-child) { margin-bottom: 0 !important; }
     ${selector} p.p-continuation, ${selector} .p-continuation p, ${selector} blockquote p, ${selector} li p, ${selector} table p { text-indent: 0 !important; }
     ${selector} blockquote { border-left: 4px solid var(--accent-color); background: #f8fafc; padding: 6px 12px; margin: 0.6em 0; border-radius: 0 6px 6px 0; color: #475569; font-style: italic; }
     ${selector} blockquote > :first-child { margin-top: 0; }
@@ -376,9 +388,12 @@ function findDomParagraphSplit(
   measurer: HTMLElement,
   maxHeight: number,
   paragraphContinuation: boolean = false,
-  opening: string = ''
+  opening: string = '',
+  host?: HTMLElement
 ): { part1: string; part2: string; closing: string; opening: string } | null {
   if (!text || text.length < 10) return null;
+
+  const target = host ?? measurer;
 
   const formattedText = opening + text;
   const wrappers: Array<{ start: number; end: number; contentStart: number; contentEnd: number; opening: string; closing: string }> = [];
@@ -440,7 +455,7 @@ function findDomParagraphSplit(
 
   const testP = document.createElement('p');
   if (paragraphContinuation) testP.className = 'p-continuation';
-  measurer.appendChild(testP);
+  target.appendChild(testP);
 
   let low = 1;
   let high = text.length;
@@ -460,11 +475,11 @@ function findDomParagraphSplit(
   }
 
   if (!bestSplit || bestSplit.index <= 5 || bestSplit.index >= text.length - 2) {
-    measurer.removeChild(testP);
+    target.removeChild(testP);
     return null;
   }
 
-  measurer.removeChild(testP);
+  target.removeChild(testP);
 
   const part1 = text.slice(0, bestSplit.index).trim();
   const part2 = text.slice(bestSplit.index).trim();
@@ -477,10 +492,12 @@ function findDomParagraphSplit(
 function findDomListSplit(
   token: any,
   measurer: HTMLElement,
-  maxHeight: number
+  maxHeight: number,
+  host?: HTMLElement
 ): { part1Md: string; part2Md: string } | null {
   const items = token.items || [];
   if (items.length <= 1) return null;
+  const target = host ?? measurer;
 
   let testNodes: ChildNode[] = [];
   let fitCount = 0;
@@ -490,7 +507,7 @@ function findDomListSplit(
     const template = document.createElement('template');
     template.innerHTML = marked.parse(testMarkdown) as string;
     testNodes = Array.from(template.content.childNodes);
-    measurer.append(...testNodes);
+    target.append(...testNodes);
 
     if (measurer.scrollHeight <= maxHeight + 1) {
       fitCount = i + 1;
@@ -515,16 +532,18 @@ function findDomListSplit(
 function findDomCodeSplit(
   token: any,
   measurer: HTMLElement,
-  maxHeight: number
+  maxHeight: number,
+  host?: HTMLElement
 ): { part1Md: string; part2Md: string } | null {
   const codeText = token.text || token.raw || '';
   const lines = codeText.split('\n');
   if (lines.length <= 2) return null;
+  const target = host ?? measurer;
 
   const testPre = document.createElement('pre');
   const testCode = document.createElement('code');
   testPre.appendChild(testCode);
-  measurer.appendChild(testPre);
+  target.appendChild(testPre);
 
   let fitCount = 0;
   for (let i = 0; i < lines.length; i++) {
@@ -536,8 +555,7 @@ function findDomCodeSplit(
     }
   }
 
-  measurer.removeChild(testPre);
-
+  target.removeChild(testPre);
   if (fitCount < 1 || fitCount >= lines.length) return null;
 
   return {
@@ -550,11 +568,13 @@ function findDomTableSplit(
   token: any,
   measurer: HTMLElement,
   maxHeight: number,
-  style?: StyleConfig
+  style?: StyleConfig,
+  host?: HTMLElement
 ): { part1Md: string; part2Md: string } | null {
   const header = token.header || [];
   const rows = token.rows || [];
   if (rows.length <= 1) return null;
+  const target = host ?? measurer;
 
   const testTable = document.createElement('table');
   let testContainer: HTMLElement = testTable;
@@ -575,7 +595,7 @@ function findDomTableSplit(
       }
     }
   }
-  measurer.appendChild(testContainer);
+  target.appendChild(testContainer);
 
   const thead = document.createElement('thead');
   const trHead = document.createElement('tr');
@@ -611,7 +631,7 @@ function findDomTableSplit(
     }
   }
 
-  measurer.removeChild(testContainer);
+  target.removeChild(testContainer);
 
   if (fitCount < 1 || fitCount >= rows.length) return null;
 
@@ -668,6 +688,37 @@ export function paginateContentByDom(
   document.head.appendChild(measurerStyles);
   document.body.appendChild(measurer);
 
+  // 区间样式在测量里必须与最终渲染同源，否则断行算不准。
+  // 样式表按 hash 去重注入一次；宿主用 display:contents，不生成盒子，几何上与没有包裹完全一致。
+  const scopeStyleMap = new Map<string, HTMLStyleElement>();
+  const openScopes: string[] = [];
+  const scopeHosts: HTMLElement[] = [];
+  const ensureScopeStyle = (css: string): string => {
+    const scope = scopeAttributeValue(css);
+    if (!scopeStyleMap.has(scope)) {
+      const element = document.createElement('style');
+      element.textContent = getScopeMeasureCss(css);
+      document.head.appendChild(element);
+      scopeStyleMap.set(scope, element);
+    }
+    return scope;
+  };
+  const rebuildScopeHosts = () => {
+    measurer.innerHTML = '';
+    scopeHosts.length = 0;
+    let parent: HTMLElement = measurer;
+    for (const css of openScopes) {
+      if (!css) continue;
+      const host = document.createElement('section');
+      host.setAttribute('data-sdc-scope', ensureScopeStyle(css));
+      host.style.display = 'contents';
+      parent.appendChild(host);
+      scopeHosts.push(host);
+      parent = host;
+    }
+  };
+  const currentScopeHost = (): HTMLElement | undefined => scopeHosts[scopeHosts.length - 1];
+
   // Match the rendered sheet's outer header/footer boxes, including their 16px margins.
   const headerHeight = options.headerShow ? 42 : 0;
   const footerHeight = options.footerShow ? 42 : 0;
@@ -688,7 +739,7 @@ export function paginateContentByDom(
 
       let tokens: any[] = [];
       try {
-        tokens = marked.lexer(preprocessedChunk);
+        tokens = wrapScopedRanges(marked.lexer(preprocessedChunk));
       } catch (e) {
         tokens = [];
       }
@@ -698,37 +749,59 @@ export function paginateContentByDom(
         return;
       }
 
-      let currentPageTokens: string[] = [];
+      let currentPageTokens: string[] = openScopes.map(css => buildScopeBeginMarker(css));
       let pageStartsWithContinuation = false;
+      let pageHasContent = false;
       let pageMaxHeight = firstPage ? firstPageMaxHeight : maxHeight;
-      measurer.innerHTML = '';
+      rebuildScopeHosts();
 
       const flushPage = () => {
-        if (currentPageTokens.length > 0) {
-          const pageMd = currentPageTokens.join('\n\n').trim();
-          if (pageMd) {
-            if (pageStartsWithContinuation) options.onParagraphContinuation?.(pages.length);
-            pages.push(pageMd);
-          }
-          currentPageTokens = [];
-          measurer.innerHTML = '';
-          firstPage = false;
-          pageMaxHeight = maxHeight;
+        if (!pageHasContent) return;
+        // 页内没闭合的区间必须在本页补 end 标记，下一页再补 begin 标记：
+        // 页数组是 markdown，边界只能靠注释跨页，HTML 侧不能有跨页状态。
+        const closers = openScopes.map(() => SCOPE_END_MARKER);
+        const pageMd = [...currentPageTokens, ...closers].join('\n\n').trim();
+        if (pageMd) {
+          if (pageStartsWithContinuation) options.onParagraphContinuation?.(pages.length);
+          pages.push(pageMd);
         }
+        currentPageTokens = openScopes.map(css => buildScopeBeginMarker(css));
+        pageHasContent = false;
+        rebuildScopeHosts();
+        firstPage = false;
+        pageMaxHeight = maxHeight;
       };
 
       const processToken = (token: any) => {
         if (token.type === 'space') return;
-        if (currentPageTokens.length === 0) pageStartsWithContinuation = !!token.paragraphContinuation;
+        if (token.type === 'sdcScope') {
+          const scopeCss = token.css || '';
+          const beginRaw = token.rawBegin ?? buildScopeBeginMarker(scopeCss);
+          openScopes.push(scopeCss);
+          currentPageTokens.push(beginRaw);
+          if (scopeCss) {
+            const host = document.createElement('section');
+            host.setAttribute('data-sdc-scope', ensureScopeStyle(scopeCss));
+            host.style.display = 'contents';
+            (currentScopeHost() ?? measurer).appendChild(host);
+            scopeHosts.push(host);
+          }
+          (token.children || []).forEach(processToken);
+          currentPageTokens.push(token.rawEnd ?? SCOPE_END_MARKER);
+          if (scopeCss) scopeHosts.pop();
+          openScopes.pop();
+          return;
+        }
+        if (!pageHasContent) pageStartsWithContinuation = !!token.paragraphContinuation;
         const isH1 = token.type === 'heading' && token.depth === 1;
         const isHeading = token.type === 'heading';
         const isImageParagraph = token.type === 'paragraph' && paragraphContainsImage(token);
 
-        if (options.h1PageBreak && isH1 && currentPageTokens.length > 0) {
+        if (options.h1PageBreak && isH1 && pageHasContent) {
           flushPage();
         }
 
-        if (isHeading && currentPageTokens.length > 0) {
+        if (isHeading && pageHasContent) {
           const remSpace = pageMaxHeight - measurer.scrollHeight;
           if (remSpace < 48) {
             flushPage();
@@ -749,7 +822,8 @@ export function paginateContentByDom(
           }
         }
         const tokenNodes = Array.from(tempContainer.content.childNodes);
-        measurer.append(...tokenNodes);
+        const appendTarget = currentScopeHost() ?? measurer;
+        appendTarget.append(...tokenNodes);
 
         const image = isImageParagraph
           ? tokenNodes.find((node) => node instanceof Element && node.querySelector('img')) as Element | undefined
@@ -761,42 +835,46 @@ export function paginateContentByDom(
           imageElement.width = dimensions.width;
           imageElement.height = dimensions.height;
         }
-        if (isImageParagraph && currentPageTokens.length > 0 && !dimensions && (!imageElement?.complete || !imageElement.naturalWidth)) {
+        if (isImageParagraph && pageHasContent && !dimensions && (!imageElement?.complete || !imageElement.naturalWidth)) {
           tokenNodes.forEach((node) => node.remove());
           flushPage();
-          measurer.append(...tokenNodes);
+          (currentScopeHost() ?? measurer).append(...tokenNodes);
         }
 
         if (measurer.scrollHeight <= pageMaxHeight) {
           currentPageTokens.push(token.raw);
+          pageHasContent = true;
           return;
         }
 
         tokenNodes.forEach(node => node.remove());
 
         if (token.type === 'paragraph' && !paragraphContainsImage(token)) {
-          const splitRes = findDomParagraphSplit(token.text || token.raw || '', measurer, pageMaxHeight, !!token.paragraphContinuation, token.paragraphPrefix);
+          const splitRes = findDomParagraphSplit(token.text || token.raw || '', measurer, pageMaxHeight, !!token.paragraphContinuation, token.paragraphPrefix, currentScopeHost());
           if (splitRes) {
             currentPageTokens.push(splitRes.part1);
+            pageHasContent = true;
             options.onParagraphSplit?.(pages.length, splitRes.closing, splitRes.opening);
             flushPage();
             processToken({ ...token, type: 'paragraph', text: splitRes.part2, raw: splitRes.part2, paragraphContinuation: true, paragraphPrefix: splitRes.opening });
             return;
           }
         } else if (token.type === 'list') {
-          const splitRes = findDomListSplit(token, measurer, pageMaxHeight);
+          const splitRes = findDomListSplit(token, measurer, pageMaxHeight, currentScopeHost());
           if (splitRes) {
             currentPageTokens.push(splitRes.part1Md);
+            pageHasContent = true;
             flushPage();
             const newToken = marked.lexer(splitRes.part2Md)[0] || { type: 'raw', raw: splitRes.part2Md };
             processToken(newToken);
             return;
           }
         } else if (token.type === 'table') {
-          const splitRes = findDomTableSplit({ ...token, raw: token.tableRaw ?? token.raw }, measurer, pageMaxHeight, options.style);
+          const splitRes = findDomTableSplit({ ...token, raw: token.tableRaw ?? token.raw }, measurer, pageMaxHeight, options.style, currentScopeHost());
           if (splitRes) {
             const captionOnLastPage = token.captionRaw && options.style?.tableCaptionConfig?.captionPosition === 'bottom';
             currentPageTokens.push(`${captionOnLastPage ? '' : token.captionRaw ?? ''}${splitRes.part1Md}`);
+            pageHasContent = true;
             flushPage();
             const newToken = marked.lexer(splitRes.part2Md)[0] || { type: 'raw', raw: splitRes.part2Md };
             processToken(captionOnLastPage
@@ -805,9 +883,10 @@ export function paginateContentByDom(
             return;
           }
         } else if (token.type === 'code' && !isMermaidLang(token.lang) && !isInfographicLang(token.lang)) {
-          const splitRes = findDomCodeSplit(token, measurer, pageMaxHeight);
+          const splitRes = findDomCodeSplit(token, measurer, pageMaxHeight, currentScopeHost());
           if (splitRes) {
             currentPageTokens.push(splitRes.part1Md);
+            pageHasContent = true;
             flushPage();
             const newToken = marked.lexer(splitRes.part2Md)[0] || { type: 'raw', raw: splitRes.part2Md };
             processToken(newToken);
@@ -815,9 +894,10 @@ export function paginateContentByDom(
           }
         }
 
-        if (currentPageTokens.length === 0) {
+        if (!pageHasContent) {
           currentPageTokens.push(token.raw);
-          measurer.append(...tokenNodes);
+          pageHasContent = true;
+          (currentScopeHost() ?? measurer).append(...tokenNodes);
           return;
         }
 
@@ -850,6 +930,7 @@ export function paginateContentByDom(
       document.body.removeChild(measurer);
     }
     measurerStyles.remove();
+    scopeStyleMap.forEach(element => element.remove());
   }
 
   return pages.length > 0 ? pages : [markdownText];
@@ -1552,12 +1633,20 @@ export function postProcessRenderedHtml(
   paragraphContinuation: boolean = false
 ): string {
   if (!html) return '';
+  // 区间注释必须先展开成 section + style，再交给 sanitize 重新发作用域
+  html = expandScopeMarkers(html);
   html = sanitizeDocumentHtml(html);
   const blocks = new Map<string, string>();
   const container = document.createElement('div');
   container.innerHTML = html;
-  if (paragraphContinuation && container.firstElementChild?.tagName === 'P') {
-    container.firstElementChild.classList.add('p-continuation');
+  if (paragraphContinuation) {
+    const firstElement = container.firstElementChild;
+    const continuationParagraph = firstElement?.tagName === 'P'
+      ? firstElement
+      : firstElement?.matches('section[data-sdc-range]')
+        ? firstElement.querySelector('p')
+        : null;
+    continuationParagraph?.classList.add('p-continuation');
   }
   container.querySelectorAll<HTMLElement>('section[data-sdc-html]').forEach(section => {
     if (section.parentElement?.closest('section[data-sdc-html]')) return;

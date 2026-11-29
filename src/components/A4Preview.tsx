@@ -1444,6 +1444,15 @@ export const A4Preview: React.FC<A4PreviewProps> = React.memo(function A4Preview
           line-height: inherit;
           text-indent: ${style.indentParagraph ? '2em' : '0'};
         }
+        /* 区间包裹层用 display:contents 不生成盒子，但会打断 > p 子选择器，这里用零优先级 :where() 补回正文几何 */
+        .markdown-rendered-body :where(section[data-sdc-range]) > :where(p) {
+          margin-top: ${style.paragraphMarginBefore ?? 0}px;
+          margin-bottom: ${style.paragraphMarginAfter ?? 6}px;
+          line-height: inherit;
+          text-indent: ${style.indentParagraph ? '2em' : '0'};
+        }
+        .markdown-rendered-body :where(section[data-sdc-range] > :first-child) { margin-top: 0 !important; }
+        .markdown-rendered-body :where(section[data-sdc-range] > :last-child) { margin-bottom: 0 !important; }
         .markdown-rendered-body p.p-continuation,
         .markdown-rendered-body .p-continuation p,
         .markdown-rendered-body blockquote p,

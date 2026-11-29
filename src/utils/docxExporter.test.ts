@@ -87,6 +87,56 @@ it.each([
   }
 });
 
+it('keeps outer range styles inside a nested range and restores them after exiting', async () => {
+  let exportedBlob: Blob | undefined;
+  vi.stubGlobal('URL', {
+    createObjectURL: (blob: Blob) => { exportedBlob = blob; return 'blob:document'; },
+    revokeObjectURL: vi.fn(),
+  });
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  const base = PRESET_THEMES[0];
+  const body = `<!--sdc:scope
+p { font-size: 9pt; line-height: 1.45 }
+-->
+
+外层段落
+
+<!--sdc:scope p { color: #ff0000 }-->
+
+内层段落
+
+<!--/sdc:scope-->
+
+回到外层
+
+<!--/sdc:scope-->`;
+  try {
+    await exportToDocx(body, DEFAULT_DOCUMENT_META, {
+      ...base,
+      cover: { ...base.cover, showCover: false },
+      toc: { ...base.toc, show: false },
+    });
+    const files = unzipSync(new Uint8Array(await exportedBlob!.arrayBuffer()));
+    const xml = strFromU8(files['word/document.xml']);
+    const documentXml = new DOMParser().parseFromString(xml, 'application/xml');
+    const paragraph = (text: string) => Array.from(documentXml.getElementsByTagName('w:p'))
+      .find(node => node.textContent?.trim() === text);
+    const sizeOf = (text: string) => paragraph(text)?.getElementsByTagName('w:sz')[0]?.getAttribute('w:val');
+    const colorOf = (text: string) => paragraph(text)?.getElementsByTagName('w:color')[0]?.getAttribute('w:val');
+
+    expect(sizeOf('外层段落')).toBe('18');
+    // 内层只声明了 color：字号必须继承外层，而不是退回默认 22
+    expect(sizeOf('内层段落')).toBe('18');
+    expect(colorOf('内层段落')).toBe('FF0000');
+    // 退出内层后外层样式回归
+    expect(sizeOf('回到外层')).toBe('18');
+    expect(colorOf('回到外层')).not.toBe('FF0000');
+    expect(xml).not.toContain('sdc:scope');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('writes custom page margins to Word section settings', async () => {
   let exportedBlob: Blob | undefined;
   vi.stubGlobal('URL', {
