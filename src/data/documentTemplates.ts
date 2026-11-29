@@ -129,7 +129,7 @@ export const DOCUMENT_TEMPLATES: DocumentTemplateItem[] = [
     id: 'system-guide',
     title: 'SangDocCraft 使用范本',
     subtitle: 'Feature Showcase',
-    description: '系统推荐全功能演示文档，包含 AI 助手、目录插入位置、Mermaid 流程图、LaTeX 公式、表格与题注、内部/网络图片、分页符、Word 导入及文档历史等特性。',
+    description: '系统推荐全功能演示文档，包含 AI 助手与内置技能、目录插入位置、局部样式、版本差异、Mermaid 流程图、LaTeX 公式、表格与题注、内部/网络图片、分页符及 Word 导入等特性。',
     category: 'guide',
     badge: '官方推荐',
     iconName: 'sparkles',
@@ -141,7 +141,7 @@ export const DOCUMENT_TEMPLATES: DocumentTemplateItem[] = [
       author: 'SangDocCraft Team',
       organization: '开源文档工作组',
       department: '文档工程组',
-      version: 'v7.4.0',
+      version: 'v7.9.1',
       number: 'SDC-HELP-2026',
     },
     coverConfig: { 
