@@ -1153,6 +1153,8 @@ export default function App() {
         isOpen={showHistory}
         isDark={isDark}
         history={history}
+        currentMarkdown={markdown}
+        currentTheme={theme}
         onCreateVersion={() => void handleCreateVersion()}
         onClose={() => setShowHistory(false)}
         onRestore={(entry) => { setMarkdown(entry.markdown); setMeta(entry.meta); setTheme(entry.theme); setIsDocumentDirty(true); setShowHistory(false); }}

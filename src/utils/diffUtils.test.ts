@@ -7,7 +7,8 @@ import {
   rejectHunk,
   acceptAllHunks,
   rejectAllHunks,
-  getDiffSummary
+  getDiffSummary,
+  getCharacterChangeStats
 } from './diffUtils';
 
 describe('diffUtils', () => {
@@ -96,5 +97,28 @@ Line 5`;
     expect(diff.filter(line => line.type === 'added')).toHaveLength(2100);
     expect(diff.filter(line => line.type === 'removed')[0].oldLineNumber).toBe(2);
     expect(diff.filter(line => line.type === 'added')[0].newLineNumber).toBe(2);
+  });
+
+  describe('getCharacterChangeStats', () => {
+    it('counts only the characters actually changed inside a line', () => {
+      const oldLine = '这'.repeat(199) + '甲';
+      const newLine = '这'.repeat(199) + '乙';
+      expect(getCharacterChangeStats(computeLineDiff(oldLine, newLine))).toEqual({ added: 1, removed: 1 });
+    });
+
+    it('counts the line separator for pure insert and delete blocks', () => {
+      expect(getCharacterChangeStats(computeLineDiff('A\nB', 'A\nB\n'))).toEqual({ added: 1, removed: 0 });
+      expect(getCharacterChangeStats(computeLineDiff('A\nB\n', 'A\nB'))).toEqual({ added: 0, removed: 1 });
+    });
+
+    it('does not add a separator when the whole document is inserted', () => {
+      expect(getCharacterChangeStats(computeLineDiff('', 'a\nb'))).toEqual({ added: 3, removed: 0 });
+      expect(getCharacterChangeStats(computeLineDiff('a\nb', ''))).toEqual({ added: 0, removed: 3 });
+    });
+
+    it('returns zeros for identical text', () => {
+      expect(getCharacterChangeStats(computeLineDiff('a\nb', 'a\nb'))).toEqual({ added: 0, removed: 0 });
+      expect(getCharacterChangeStats([])).toEqual({ added: 0, removed: 0 });
+    });
   });
 });

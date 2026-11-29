@@ -14,14 +14,17 @@ import {
   ArrowRight,
   Tag
 } from 'lucide-react';
-import type { DocumentHistoryEntry } from '../types';
+import type { DocumentHistoryEntry, DocumentTheme } from '../types';
 import { getHistoryCreationType } from '../utils/documentHistory';
+import { computeLineDiff, getCharacterChangeStats } from '../utils/diffUtils';
 import { modal } from '../utils/modalDialog';
 
 interface DocumentHistoryModalProps {
   isOpen: boolean;
   isDark: boolean;
   history: DocumentHistoryEntry[];
+  currentMarkdown: string;
+  currentTheme: DocumentTheme;
   onClose: () => void;
   onRestore: (entry: DocumentHistoryEntry) => void;
   onDelete: (entry: DocumentHistoryEntry) => void;
@@ -33,6 +36,8 @@ export const DocumentHistoryModal: React.FC<DocumentHistoryModalProps> = ({
   isOpen,
   isDark,
   history,
+  currentMarkdown,
+  currentTheme,
   onClose,
   onRestore,
   onDelete,
@@ -50,6 +55,22 @@ export const DocumentHistoryModal: React.FC<DocumentHistoryModalProps> = ({
     if (!reversedHistory.length) return null;
     return reversedHistory.find((e) => e.id === selectedEntryId) || reversedHistory[0];
   }, [reversedHistory, selectedEntryId]);
+
+  const getStyleUpdateStatus = (entry: DocumentHistoryEntry) => {
+    const { id: _entryId, name: _entryName, description: _entryDescription, ...entryStyle } = entry.theme || {};
+    const { id: _currentId, name: _currentName, description: _currentDescription, ...currentStyle } = currentTheme || {};
+    return JSON.stringify(entryStyle) === JSON.stringify(currentStyle);
+  };
+
+  const selectedDiff = useMemo(() => {
+    // 面板关闭时不算 diff：App 每次按键都会重渲染本组件，整篇 LCS 会压到输入路径上。
+    if (!isOpen || !selectedEntry) return [];
+    return computeLineDiff(selectedEntry.markdown, currentMarkdown);
+  }, [isOpen, selectedEntry, currentMarkdown]);
+
+  const selectedCharacterChanges = useMemo(() => {
+    return getCharacterChangeStats(selectedDiff);
+  }, [selectedDiff]);
 
   // 版本号只来自历史条目的 versionId；meta.version 是封面的“文档版本”（如 V1.0），
   // 与历史版本不是一回事，不在这里展示。
@@ -352,9 +373,18 @@ export const DocumentHistoryModal: React.FC<DocumentHistoryModalProps> = ({
                       <div className={`text-[11px] mt-1 flex flex-wrap items-center gap-x-1.5 ${
                         isDark ? 'text-zinc-400' : 'text-slate-500'
                       }`}>
-                        <span className="whitespace-nowrap">字数: {selectedEntry.markdown.length} 字符</span>
+                        <span className="whitespace-nowrap">
+                          字数: {selectedEntry.markdown.length} 字符
+                        </span>
+                        <span className="flex items-center gap-1 font-mono whitespace-nowrap">
+                          <span className={`font-semibold ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`}>+{selectedCharacterChanges.added}</span>
+                          <span className={isDark ? 'text-zinc-600' : 'text-slate-300'}>/</span>
+                          <span className={`font-semibold ${isDark ? 'text-red-400' : 'text-red-600'}`}>-{selectedCharacterChanges.removed}</span>
+                        </span>
                         <span>·</span>
-                        <span className="truncate max-w-[240px]">主题: {selectedEntry.theme?.name || '默认主题'}</span>
+                        <span className="truncate max-w-[240px]">
+                          排版样式：{getStyleUpdateStatus(selectedEntry) ? '无更新' : '有更新'}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -400,11 +430,38 @@ export const DocumentHistoryModal: React.FC<DocumentHistoryModalProps> = ({
                 </div>
 
                 {/* Preview text view */}
-                <div className="flex-1 overflow-y-auto p-6 font-mono text-xs leading-relaxed select-text whitespace-pre-wrap">
-                  <div className={`p-4 rounded-xl border ${
-                    isDark ? 'bg-zinc-900/60 border-zinc-800 text-zinc-300' : 'bg-slate-50 border-slate-200 text-slate-800'
+                <div className="flex-1 overflow-y-auto p-6 font-mono text-xs leading-relaxed select-text">
+                  <div className={`rounded-xl border overflow-hidden ${
+                    isDark ? 'bg-zinc-900/60 border-zinc-800' : 'bg-slate-50 border-slate-200'
                   }`}>
-                    {selectedEntry.markdown || '(正文内容为空)'}
+                    {selectedDiff.length === 0 ? (
+                      <div className={`p-4 whitespace-pre-wrap ${isDark ? 'text-zinc-300' : 'text-slate-800'}`}>
+                        {selectedEntry.markdown || '(正文内容为空)'}
+                      </div>
+                    ) : (
+                      <div>
+                        {selectedDiff.map((line, lineIndex) => (
+                          <div
+                            key={`${lineIndex}-${line.type}-${line.content}`}
+                            className={`grid grid-cols-[42px_minmax(0,1fr)] border-b last:border-b-0 ${
+                              line.type === 'removed'
+                                ? isDark ? 'bg-red-950/35 text-red-300' : 'bg-red-50 text-red-800'
+                                : line.type === 'added'
+                                  ? isDark ? 'bg-emerald-950/35 text-emerald-300' : 'bg-emerald-50 text-emerald-800'
+                                  : isDark ? 'text-zinc-400' : 'text-slate-600'
+                            } ${isDark ? 'border-zinc-800/70' : 'border-slate-200/80'}`}
+                          >
+                            <span className={`px-2 py-1 border-r text-right select-none ${
+                              isDark ? 'border-zinc-800 text-zinc-600' : 'border-slate-200 text-slate-400'
+                            }`}>
+                              {line.type === 'removed' ? '-' : line.type === 'added' ? '+' : ' '}
+                              {line.oldLineNumber || line.newLineNumber || ''}
+                            </span>
+                            <span className="px-3 py-1 whitespace-pre-wrap break-words">{line.content || ' '}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>

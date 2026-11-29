@@ -118,6 +118,55 @@ export function computeLineDiff(originalText: string, modifiedText: string): Dif
 }
 
 /**
+ * 统计行级 diff 的字符增删量。
+ * 行级 diff 会把“一行里改一个字”记成整行增删，这里在连续的变更块内做字符级公共前后缀裁剪，
+ * 只保留真正变化的字符；纯增删块另外补上被 join 吞掉的行分隔符。
+ */
+export function getCharacterChangeStats(diff: DiffLine[]): { added: number; removed: number } {
+  const hasContext = diff.some((line) => line.type === 'same');
+  let added = 0;
+  let removed = 0;
+  let removedLines: string[] = [];
+  let addedLines: string[] = [];
+
+  const flushBlock = () => {
+    if (removedLines.length === 0 && addedLines.length === 0) return;
+    if (removedLines.length === 0) {
+      added += addedLines.join('\n').length + (hasContext ? 1 : 0);
+    } else if (addedLines.length === 0) {
+      removed += removedLines.join('\n').length + (hasContext ? 1 : 0);
+    } else {
+      const oldText = removedLines.join('\n');
+      const newText = addedLines.join('\n');
+      const shorter = Math.min(oldText.length, newText.length);
+      let prefix = 0;
+      while (prefix < shorter && oldText[prefix] === newText[prefix]) prefix += 1;
+      let suffix = 0;
+      while (
+        suffix < shorter - prefix
+        && oldText[oldText.length - 1 - suffix] === newText[newText.length - 1 - suffix]
+      ) suffix += 1;
+      added += newText.length - prefix - suffix;
+      removed += oldText.length - prefix - suffix;
+    }
+    removedLines = [];
+    addedLines = [];
+  };
+
+  for (const line of diff) {
+    if (line.type === 'same') {
+      flushBlock();
+      continue;
+    }
+    if (line.type === 'removed') removedLines.push(line.content);
+    else addedLines.push(line.content);
+  }
+  flushBlock();
+
+  return { added, removed };
+}
+
+/**
  * Group raw diff lines into meaningful Git / VS Code style hunks
  */
 export function createDiffHunks(originalText: string, modifiedText: string): DiffHunk[] {
