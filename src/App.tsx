@@ -1032,7 +1032,10 @@ export default function App() {
                 requestId: ++previewNavigationRequestRef.current,
               })}
               scrollSyncEnabled={scrollSyncEnabled}
-              onScrollSyncEnabledChange={setScrollSyncEnabled}
+              onScrollSyncEnabledChange={(enabled) => {
+                setScrollSyncEnabled(enabled);
+                if (!enabled) setPreviewNavigationTarget(undefined);
+              }}
               onScrollPositionChange={(position) => {
                 if (!scrollSyncEnabled) return;
                 setPreviewNavigationTarget({

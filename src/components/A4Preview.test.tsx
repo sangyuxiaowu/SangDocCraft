@@ -125,6 +125,26 @@ describe('A4Preview asynchronous pagination', () => {
     expect(container.textContent).toContain('新页眉');
   });
 
+  it('applies one navigation request once and never replays it on later markdown updates', async () => {
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { callback(0); return 1; });
+    const scrollTo = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: scrollTo });
+    try {
+      const navigationTarget = { position: 4, requestId: 3 };
+      await act(async () => root.render(<A4Preview markdown="标题一\n\n正文" meta={DEFAULT_DOCUMENT_META} theme={theme}
+        navigationTarget={navigationTarget} />));
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+      await act(async () => root.render(<A4Preview markdown="标题一\n\n正文改" meta={DEFAULT_DOCUMENT_META} theme={theme}
+        navigationTarget={navigationTarget} />));
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+      await act(async () => root.render(<A4Preview markdown="标题一\n\n正文改" meta={DEFAULT_DOCUMENT_META} theme={theme}
+        navigationTarget={{ position: 4, requestId: 4 }} />));
+      expect(scrollTo).toHaveBeenCalledTimes(2);
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'scrollTo');
+    }
+  });
+
   it('does not navigate from a preview that is behind the editor', async () => {
     const markdown = '# 标题\n\n正文';
     const getLatestMarkdown = vi.fn(() => `${markdown}新内容`);

@@ -235,6 +235,7 @@ export const A4Preview: React.FC<A4PreviewProps> = React.memo(function A4Preview
   const containerRef = useRef<HTMLDivElement>(null);
   const scrollFrameRef = useRef(0);
   const expectedScrollTopRef = useRef<number | null>(null);
+  const appliedNavigationRef = useRef<number | null>(null);
   const [selectedFigureIndex, setSelectedFigureIndex] = useState<number | null>(null);
   const [figureRect, setFigureRect] = useState<DOMRect | null>(null);
   const [widthInput, setWidthInput] = useState('');
@@ -842,6 +843,8 @@ export const A4Preview: React.FC<A4PreviewProps> = React.memo(function A4Preview
 
   useEffect(() => {
     if (!navigationTarget || rawContentPages.length === 0 || isPreviewStale()) return;
+    // 每个导航请求只应用一次：正文更新会重跑本 effect，否则会把用户已手动滚走的预览再拽回旧目标。
+    if (appliedNavigationRef.current === navigationTarget.requestId) return;
     const container = containerRef.current;
     if (!container) return;
 
@@ -859,6 +862,7 @@ export const A4Preview: React.FC<A4PreviewProps> = React.memo(function A4Preview
         + bodyRect.height * location.pageProgress
         - container.clientHeight / 2;
       const nextScrollTop = Math.max(0, targetTop);
+      appliedNavigationRef.current = navigationTarget.requestId;
       if (navigationTarget.behavior === 'auto') expectedScrollTopRef.current = nextScrollTop;
       container.scrollTo({ top: nextScrollTop, behavior: navigationTarget.behavior ?? 'smooth' });
     });
