@@ -48,7 +48,7 @@
     "openai": "^7.34.0",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
-    "sang-ai-kit": "^0.3.9",
+    "sang-ai-kit": "^0.3.10",
     "turndown": "^7.2.5",
     "turndown-plugin-gfm": "^1.0.2"
   },

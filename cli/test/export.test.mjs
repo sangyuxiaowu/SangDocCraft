@@ -34,7 +34,7 @@ test('build creates only the skill, references, and executable scripts in dist',
     ['../sample/theme.json', '../dist/references/theme.json'],
     ['../sample/theme.md', '../dist/references/theme.md'],
     ['../../src/data/templates/system-guide.md', '../dist/references/document.md'],
-    ['../../src/data/templates/infographic.md', '../dist/references/infographic.md'],
+    ['../../src/data/skills/infographic.md', '../dist/references/infographic.md'],
   ];
   for (const [source, destination] of copies) {
     assert.deepEqual(await readFile(new URL(destination, import.meta.url)), await readFile(new URL(source, import.meta.url)));

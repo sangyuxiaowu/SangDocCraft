@@ -1,3 +1,8 @@
+---
+name: infographic
+description: 生成、改写或排查信息图时先读：AntV Infographic DSL 语法、数据结构、模板与主题选择、围栏参数（w/h/align）与题注写法，含常见错误与反例。
+order: 10
+---
 # Infographic 代码指南
 
 > 来源：https://github.com/antvis/Infographic/blob/main/skills/infographic-creator/SKILL.md
@@ -9,6 +14,15 @@
 本任务使用 [AntV Infographic](https://infographic.antv.vision/) 创建可视化信息图。
 
 在开始任务前，需要理解 AntV Infographic 语法规范，包括模板列表、数据结构、主题等。
+
+## 在 SangDocCraft 中落地
+
+- 语言标记写 `infographic`；围栏语言后可跟 1~3 个参数：`{w=320 h=200 align=right}`。
+- `w`、`h` 只接受正数像素（可带小数）。写百分比或 `auto` 会让**整组参数失效**，退化成默认宽度；`align` 只接受 `left`、`center`、`right`，其余值同样让整组失效。
+- 给定 `h` 时按该高度在 A4 版心里预留空间并限制最大高度；不给 `h` 时按实际渲染高度参与分页测量。
+- 题注写在围栏前一行的注释里：`<!-- caption: 题注文本 -->`，与图片、Mermaid 共用全文图表编号。
+- 渲染结果是 SVG，导出 Word 时栅格化为等比缩放的 PNG；源码解析失败时 Word 保留原始 DSL 文本并告警，不要以为导出成功就等于图表正确。
+- 需要卡片化、指标化或做矩阵对比时，先判断是否该用 `custom-html-layout` 技能里的 HTML 版式，不要用信息图硬凑版式。
 
 ## Language Lock
 

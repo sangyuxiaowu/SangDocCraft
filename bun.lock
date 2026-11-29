@@ -36,7 +36,7 @@
         "openai": "^7.34.0",
         "react": "^19.0.1",
         "react-dom": "^19.0.1",
-        "sang-ai-kit": "^0.3.9",
+        "sang-ai-kit": "^0.3.10",
         "turndown": "^7.2.5",
         "turndown-plugin-gfm": "^1.0.2",
       },
@@ -1308,7 +1308,7 @@
 
     "safer-buffer": ["safer-buffer@2.1.2", "https://registry.npmmirror.com/safer-buffer/-/safer-buffer-2.1.2.tgz", {}, "sha512-YZo3K82SD7Riyi0E1EQPojLz7kpepnSQI9IyPbHHg1XXXevb5dJI7tpyN2ADxGcQbHG7vcyRHk0cbwqcQriUtg=="],
 
-    "sang-ai-kit": ["sang-ai-kit@0.3.9", "https://registry.npmmirror.com/sang-ai-kit/-/sang-ai-kit-0.3.9.tgz", { "dependencies": { "lucide-react": "^0.564.0" }, "peerDependencies": { "openai": "^7.34.0", "react": "^19.0.0", "react-dom": "^19.0.0" } }, "sha512-7Lb7lkfqTjMAV2LzFCYM8DhtzCfQdaEFms07wisPPcVwdaZ+PZpLbQm8JzqA4X0haDzMnUce1wUf7V7+inf2xA=="],
+    "sang-ai-kit": ["sang-ai-kit@0.3.10", "https://registry.npmmirror.com/sang-ai-kit/-/sang-ai-kit-0.3.10.tgz", { "dependencies": { "lucide-react": "^0.564.0" }, "peerDependencies": { "openai": "^7.34.0", "react": "^19.0.0", "react-dom": "^19.0.0" } }, "sha512-DAUBLAD29JNPS4SyohITjl9os9UkoLUYbotdZCtV6CzXpZp2P8ZJPOTRzgZ1UlyU8Kro9acxoFxrWCYYdPaHBQ=="],
 
     "saxes": ["saxes@6.0.0", "https://registry.npmmirror.com/saxes/-/saxes-6.0.0.tgz", { "dependencies": { "xmlchars": "^2.2.0" } }, "sha512-xAg7SOnEhrm5zI3puOOKyy1OMcMlIJZYNJY7xLBwSze0UjhPLnWfj2GF2EpT0jmzaJKIWKHLsaSSajf35bcYnA=="],
 

@@ -11,6 +11,7 @@ import {
   type AiConfig, type FloatingStore, type RegenerateContext, type SessionImage,
 } from 'sang-ai-kit';
 import { buildAiTools, DEFAULT_SYSTEM_PROMPT, type AiToolContext } from '../../utils/aiAssistantService';
+import { BUILT_IN_SKILLS } from '../../data/skills';
 import { adaptAiTools, createImageReadTools, createImageReferenceLoader } from '../../utils/aiKitTools';
 import { collectAiDocumentData, createAiDocumentStorage, type AiDocumentData } from '../../utils/aiDocumentStorage';
 import type { AiToolName } from '../../utils/aiToolDefinitions';
@@ -31,7 +32,6 @@ export const documentToolLabels: Record<AiToolName, [string, string]> = {
   get_image_library: ['读取图片库', 'Read image library'],
   save_image: ['保存图片到图片库', 'Save image to library'],
   manage_html_templates: ['管理 HTML 模板', 'Manage HTML templates'],
-  get_infographic_guide: ['读取信息图规范', 'Read infographic guide'],
   get_markdown_content: ['读取正文', 'Read document content'],
   edit_markdown_content: ['编辑正文', 'Edit document content'],
   replace_markdown_section: ['替换正文片段', 'Replace document section'],
@@ -179,7 +179,7 @@ export function DocumentAssistant({ open, onOpenChange, documentId, toolContext,
         },
         onImportAiImage: createAiImageImporter(events.loadImage, toolContext.onSaveDocumentImage, events.signal),
       })), ...createImageReadTools(model.supportsVision, loadImageReference, events.saveImage, image => { readImagePreview = image; })],
-      builtIn: { config, features: documentAiFeatures, loadImage: loadImageReference, saveImage: events.saveImage, askQuestions: events.askQuestions, onImage: image => { generatedImage = image; } },
+      builtIn: { config, builtInSkills: BUILT_IN_SKILLS, features: documentAiFeatures, loadImage: loadImageReference, saveImage: events.saveImage, askQuestions: events.askQuestions, onImage: image => { generatedImage = image; } },
       onReasoning: events.onReasoning, onUsage: events.onUsage, onTool: tool => {
         if (tool.name === 'generate_image' && tool.status === 'running') generatedImage = undefined;
         if (tool.name === 'read_image' && tool.status === 'running') readImagePreview = undefined;
@@ -244,9 +244,10 @@ export function DocumentAssistant({ open, onOpenChange, documentId, toolContext,
     renderSettings={(close, initialSecurity) => <AiSettings
       config={config} features={documentAiFeatures} onSave={configure} onBack={close} english={false} theme={isDark ? 'dark' : 'light'}
       store={configStore} onKeyChanged={reloadConfig} initialSecurity={initialSecurity} showTurnLimits supportsVision={active.model.supportsVision}
+      builtInSkills={BUILT_IN_SKILLS}
       createEndpoint={createEndpoint} createModel={createModel} normalizeConfig={normalizeConfig} resolveSelection={resolveSelection} defaults={defaults}
       renderImageModels={(draft, onChange, english) => <ImageModelSettings config={draft} onChange={onChange} english={english} />}
-      renderSkills={(skills, onChange, english) => <SkillSettings skills={skills} onChange={onChange} english={english} />}
+      renderSkills={(skills, onChange, english, builtIns) => <SkillSettings skills={skills} onChange={onChange} english={english} builtInSkills={builtIns ?? BUILT_IN_SKILLS} />}
       renderEncryption={(manager, callbacks, english) => <EncryptionKeySettings manager={manager} english={english} {...callbacks} {...keyBackup} saveBackup={saveBackup} isDecryptionError={error => error instanceof ConfigDecryptionError} />}
     />}
   />;
