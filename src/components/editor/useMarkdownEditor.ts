@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import { Compartment, EditorState, StateEffect, Transaction } from '@codemirror/state';
-import { EditorView, drawSelection, highlightActiveLineGutter, keymap, lineNumbers, placeholder } from '@codemirror/view';
+import { EditorView, drawSelection, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, placeholder } from '@codemirror/view';
 import { codeFolding, foldEffect, foldedRanges, foldGutter, foldKeymap, unfoldEffect } from '@codemirror/language';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { search, searchKeymap } from '@codemirror/search';
@@ -77,7 +77,7 @@ export function useMarkdownEditor(options: MarkdownEditorOptions) {
     const current = optionsRef.current;
     const savedState = savedEditorStates.get(current.documentId);
     const extensions = [
-      lineNumbers(), highlightActiveLineGutter(), drawSelection(), history(),
+      lineNumbers(), highlightActiveLine(), highlightActiveLineGutter(), drawSelection(), history(),
       EditorView.lineWrapping, markdownSupport, markdownHighlighting, headingBackgrounds, markdownBlockFolding,
       keymap.of([markdownTabBinding, ...defaultKeymap, ...historyKeymap, ...foldKeymap, ...searchKeymap]),
       foldGutter({ markerDOM: (open) => {

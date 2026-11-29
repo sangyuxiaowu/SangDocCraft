@@ -47,6 +47,21 @@ export function createEditorTheme(isDark: boolean, typography: EditorTypography)
     '.cm-heading-2': { backgroundColor: isDark ? '#052e1670' : '#f0fdf4', borderLeftColor: '#22c55e' },
     '.cm-heading-3': { backgroundColor: isDark ? '#42200670' : '#fffbeb', borderLeftColor: '#f59e0b' },
     '.cm-heading-4, .cm-heading-5, .cm-heading-6': { backgroundColor: isDark ? '#27272a70' : '#f4f4f5', borderLeftColor: '#a1a1aa' },
+    // 高亮当前行
+    '.cm-activeLine': { backgroundColor: isDark ? '#ffffff12' : '#0f172a0d' },
+    '.cm-heading-line.cm-activeLine': {
+      outline: '1px solid ' + (isDark ? '#60a5fa' : '#2563eb'),
+      outlineOffset: '-1px',
+    },
+    // 选中层 修复标题行无选中背景显示问题
+    '.cm-selectionLayer': {
+      zIndex: '2 !important',
+      pointerEvents: 'none',
+    },
+    // 让选中背景色带一定透明度，防止盖住文字
+    '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': {
+      backgroundColor: isDark ? 'rgba(96, 165, 250, 0.35) !important' : 'rgba(37, 99, 235, 0.25) !important',
+    },
     '.cm-foldPlaceholder': {
       backgroundColor: isDark ? '#27272a' : '#f1f5f9',
       border: `1px solid ${isDark ? '#3f3f46' : '#cbd5e1'}`,

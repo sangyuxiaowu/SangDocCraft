@@ -208,6 +208,15 @@ describe('Editor keyboard indentation', () => {
     expect(rendered.container.querySelector('.cm-heading-1')?.textContent).toBe('# Heading');
   });
 
+  it('highlights the heading line containing the mouse selection', () => {
+    const rendered = renderEditor('# Heading\n\n## Next');
+    roots.push(rendered.root);
+
+    selectText(rendered.view, 2, 8);
+
+    expect(rendered.container.querySelector('.cm-heading-1.cm-activeLine')?.textContent).toBe('# Heading');
+  });
+
   it('folds long HTML and code on initial load without changing the source', () => {
     const source = '<div>\none\ntwo\nthree\nfour\n</div>\n\n```json\n{\n"one": 1,\n"two": 2\n}\n```';
     const rendered = renderEditor(source);
