@@ -310,6 +310,11 @@ export const DOCUMENT_TEMPLATES: DocumentTemplateItem[] = [
       organization: '计算机科学与工程国家重点实验室',
       version: '开题稿',
     },
+    tocConfig: {
+      insertionMode: 'manual',
+      includeHeadingsBeforeToc: true,
+      numberHeadingsBeforeToc: false,
+    },
   },
   {
     id: 'meeting-minutes',
