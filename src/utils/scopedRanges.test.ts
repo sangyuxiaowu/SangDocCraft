@@ -141,6 +141,41 @@ describe('scoped markdown ranges', () => {
 });
 
 describe('scoped ranges across pages', () => {
+  it.each(['auto', 'manual'] as const)('preserves nested scopes across explicit page breaks in %s mode', (paginationMode) => {
+    const markdown = '<!--sdc:scope p{font-size:9pt}-->\n\n第一段\n\n<!--sdc:scope p{color:red}-->\n\n第二段\n\n<!-- pagebreak -->\n\n第三段\n\n<!--/sdc:scope-->\n\n第四段\n\n<!-- pagebreak -->\n\n第五段\n\n<!--/sdc:scope-->\n\n第六段';
+    const pages = paginateContentByDom(markdown, {
+      style: { ...PRESET_THEMES[0].style, paginationMode },
+      headerShow: false,
+      footerShow: false,
+    });
+    expect(pages).toHaveLength(3);
+    const second = postProcessRenderedHtml(marked.parse(pages[1]) as string);
+    const third = postProcessRenderedHtml(marked.parse(pages[2]) as string);
+    const container = document.createElement('div');
+    container.innerHTML = second;
+    const paragraphs = container.querySelectorAll('p');
+    expect(paragraphs[0].closest('section')?.parentElement?.closest('section')).toBeTruthy();
+    expect(paragraphs[1].closest('section')?.parentElement?.closest('section')).toBeFalsy();
+    container.innerHTML = third;
+    expect(container.querySelectorAll('p')[0].closest('section')).toBeTruthy();
+    expect(container.querySelectorAll('p')[1].closest('section')).toBeFalsy();
+  });
+
+  it('uses the same range structure while measuring as when rendering', () => {
+    const seen: string[] = [];
+    const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      const range = this.querySelector('section[data-sdc-range]');
+      if (range) seen.push(range.firstElementChild?.tagName ?? '');
+      return 0;
+    });
+    try {
+      paginateContentByDom(RANGE_MD, { style: PRESET_THEMES[0].style });
+      expect(seen).toContain('STYLE');
+    } finally {
+      height.mockRestore();
+    }
+  });
+
   it('closes and reopens the scope on every page so each page renders standalone', () => {
     const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(2000);
     try {

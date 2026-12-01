@@ -1,4 +1,5 @@
 import { generate, parse, walk, type Declaration } from 'css-tree';
+import { marked } from 'marked';
 import { compileScopedCss } from './htmlBlocks';
 
 /**
@@ -89,6 +90,20 @@ export function buildScopeBeginMarker(css: string): string {
 export function isScopeMarker(raw: string): boolean {
   const text = String(raw || '').trim();
   return SCOPE_END_TOKEN.test(text) || SCOPE_BEGIN_TOKEN.test(text);
+}
+
+export function balanceScopedPages(pages: string[]): string[] {
+  const openScopes: string[] = [];
+  return pages.map(page => {
+    const opening = openScopes.map(buildScopeBeginMarker);
+    for (const token of marked.lexer(page)) {
+      if (token.type !== 'html') continue;
+      const begin = SCOPE_BEGIN_TOKEN.exec(token.raw);
+      if (begin) openScopes.push(normalizeScopeCss(begin[1] || ''));
+      else if (SCOPE_END_TOKEN.test(token.raw)) openScopes.pop();
+    }
+    return [...opening, page, ...openScopes.map(() => SCOPE_END_MARKER)].filter(Boolean).join('\n\n');
+  });
 }
 
 /**

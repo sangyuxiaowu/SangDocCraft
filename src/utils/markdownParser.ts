@@ -23,6 +23,7 @@ import { getMathRanges, registerMathExtensions } from './mathRenderer';
 import { isInfographicLang, parseInfographicFenceOptions } from './infographicRenderer';
 import {
   SCOPE_END_MARKER,
+  balanceScopedPages,
   buildScopeBeginMarker,
   expandScopeMarkers,
   getScopeMeasureCss,
@@ -649,12 +650,12 @@ export function paginateContentByDom(
   options: DomPaginationOptions = {}
 ): string[] {
   const paginationMode = options.style?.paginationMode || 'auto';
-  if (paginationMode === 'manual') return splitExplicitPages(markdownText);
+  if (paginationMode === 'manual') return balanceScopedPages(splitExplicitPages(markdownText));
   if (typeof document === 'undefined') {
     return splitContentByPages(markdownText, options.h1PageBreak);
   }
 
-  const initialChunks = splitExplicitPages(markdownText);
+  const initialChunks = balanceScopedPages(splitExplicitPages(markdownText));
   const pages: string[] = [];
 
   const measurer = document.createElement('div');
@@ -711,7 +712,9 @@ export function paginateContentByDom(
       if (!css) continue;
       const host = document.createElement('section');
       host.setAttribute('data-sdc-scope', ensureScopeStyle(css));
+      host.setAttribute('data-sdc-range', '');
       host.style.display = 'contents';
+      host.appendChild(document.createElement('style'));
       parent.appendChild(host);
       scopeHosts.push(host);
       parent = host;
@@ -782,7 +785,9 @@ export function paginateContentByDom(
           if (scopeCss) {
             const host = document.createElement('section');
             host.setAttribute('data-sdc-scope', ensureScopeStyle(scopeCss));
+            host.setAttribute('data-sdc-range', '');
             host.style.display = 'contents';
+            host.appendChild(document.createElement('style'));
             (currentScopeHost() ?? measurer).appendChild(host);
             scopeHosts.push(host);
           }

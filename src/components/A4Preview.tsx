@@ -1,4 +1,5 @@
 import React, { useDeferredValue, useMemo, useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { marked } from 'marked';
 import { getDocumentColorVariables } from '../utils/documentColors';
 import { transformMarkdownHeadings } from '../utils/htmlBlocks';
@@ -1387,7 +1388,7 @@ export const A4Preview: React.FC<A4PreviewProps> = React.memo(function A4Preview
       </div>
 
       {/* Embedded CSS for Markdown Elements Rendering */}
-      <style>{`
+      {createPortal(<style>{`
         ${getTocTitleCss('.doc-toc-title', toc, style)}
         ${getMarkdownBodyCss('.markdown-rendered-body', style)}
         .markdown-rendered-body h1 {
@@ -1595,7 +1596,7 @@ export const A4Preview: React.FC<A4PreviewProps> = React.memo(function A4Preview
           font-weight: 600;
           line-height: 1.4;
         }
-      `}</style>
+      `}</style>, document.head)}
 
       </div>{/* End Scrollable Preview Workspace */}
 
