@@ -46,6 +46,7 @@ import { getTocLevelStyles, getTocTitleFont } from './documentStructure';
 import { listDocumentAssets, listLibraryAssets } from './imageRepository';
 import { BUILTIN_HTML_TEMPLATES, buildHtmlTemplateBlock, loadHtmlTemplates, saveHtmlTemplates } from './htmlTemplateStore';
 import { getMermaidConfig } from './mermaidRenderer';
+import { replaceMarkdownSections } from './replaceMarkdownSections';
 
 export const DEFAULT_SYSTEM_PROMPT = `你是 SangDocCraft 智能交付文档排版工具的 AI 助手。
 你的主要职责是协助用户撰写、润色与编辑专业级 A4 交付文档、技术方案书与规格说明，并根据需求调整文档样式和配置参数。
@@ -99,11 +100,12 @@ export interface AiToolContext {
   getHistory?: () => DocumentHistoryEntry[];
   /** 保存文档并返回真实结果（写盘失败、另存为被取消都不能谎报成功）。 */
   onSaveDocument?: (saveOptions?: DocumentSaveOptions) => Promise<DocumentSaveResult>;
-  onStartDiffReview: (session: DiffReviewSession) => Promise<DiffReviewResult>;
+  onStartDiffReview: (session: DiffReviewSession, autoApprove?: boolean) => Promise<DiffReviewResult>;
   onCancelDiffReview: () => void;
 }
 
 export interface DiffReviewResult {
+  autoApproved?: boolean;
   markdown: string;
   acceptedCount: number;
   rejectedCount: number;
@@ -329,6 +331,7 @@ export function buildAiTools(context: AiToolContext): AiToolRuntime[] {
       return `用户取消了本次正文审查，文档未变更。${historyNotice}`;
     }
 
+    if (reviewResult.autoApproved) return `正文已自动审批并应用 ${reviewResult.acceptedCount} 处修改。${historyNotice}`;
     return `正文审查已完成。接受 ${reviewResult.acceptedCount} 处，拒绝 ${reviewResult.rejectedCount} 处。${historyNotice}`;
   };
 
@@ -662,66 +665,9 @@ export function buildAiTools(context: AiToolContext): AiToolRuntime[] {
     {
       definition: AI_TOOL_DEFINITIONS.replace_markdown_section,
       handler: async (args) => {
-        if (typeof args.oldText !== 'string' || !args.oldText) {
-          throw new AiToolExecutionError('invalid_arguments', 'oldText 必须是非空字符串。');
-        }
-        if (typeof args.newText !== 'string') {
-          throw new AiToolExecutionError('invalid_arguments', 'newText 必须是字符串。');
-        }
-
-        const oldText = args.oldText;
-        const newText = args.newText;
-        const replaceAll = args.replaceAll === true;
-        let pattern: RegExp | undefined;
-        if (args.useRegex === true) {
-          try {
-            pattern = new RegExp(oldText, 'g');
-          } catch (error) {
-            throw new AiToolExecutionError(
-              'invalid_arguments',
-              `oldText 不是合法的正则表达式：${error instanceof Error ? error.message : String(error)}`
-            );
-          }
-          if (new RegExp(pattern.source).test('')) {
-            throw new AiToolExecutionError('invalid_arguments', 'oldText 正则不能匹配空字符串，请改用更具体的模式。');
-          }
-        }
-
-        const indexes: number[] = [];
-        if (pattern) {
-          for (const match of currentMarkdown.matchAll(pattern)) {
-            indexes.push(match.index ?? 0);
-          }
-        } else {
-          let index = currentMarkdown.indexOf(oldText);
-          while (index !== -1) {
-            indexes.push(index);
-            index = currentMarkdown.indexOf(oldText, index + oldText.length);
-          }
-        }
-        if (indexes.length === 0) {
-          throw new AiToolExecutionError(
-            'invalid_arguments',
-            pattern ? '未找到与 oldText 正则匹配的内容。' : '未找到与 oldText 完全匹配的内容。'
-          );
-        }
-        if (indexes.length > 1 && !replaceAll) {
-          const candidates = indexes.map(matchIndex => {
-            const before = currentMarkdown.slice(0, matchIndex);
-            const lines = before.split(/\r?\n/);
-            return `第 ${lines.length} 行第 ${lines.at(-1)!.length + 1} 列`;
-          });
-          throw new AiToolExecutionError(
-            'invalid_arguments',
-            `oldText 匹配到 ${indexes.length} 处，非唯一。候选位置：${candidates.join('；')}。如需全局替换，请显式设置 replaceAll=true。`
-          );
-        }
-
-        // 纯文本模式用 split/join：否则 newText 里的 $$、$& 会被 replace 当成替换语法吃掉（交付文档里的 LaTeX 公式很容易踩到）。
-        const newMarkdown = pattern
-          ? currentMarkdown.replace(replaceAll ? pattern : new RegExp(pattern.source), newText)
-          : currentMarkdown.split(oldText).join(newText);
-        const description = typeof args.description === 'string' ? args.description : 'AI 建议的精确内容替换';
+        const newMarkdown = replaceMarkdownSections(currentMarkdown, args);
+        const description = typeof args.description === 'string' ? args.description
+          : Array.isArray(args.replacements) ? `AI 建议的 ${args.replacements.length} 项内容替换` : 'AI 建议的精确内容替换';
         return submitMarkdownEdit(newMarkdown, description);
       },
       timeoutMs: 600_000,

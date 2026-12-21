@@ -734,6 +734,31 @@ describe('AI assistant setting tools', () => {
     });
   });
 
+  it('reviews a batch once against the original text without cascading replacements', async () => {
+    const sessions: string[] = [];
+    const tool = createTools('甲乙\n中间\n甲丙', sessions)
+      .find(item => item.definition.function.name === 'replace_markdown_section')!;
+    await tool.handler({ replacements: [
+      { oldText: '乙', newText: '$$' },
+      { oldText: '甲', newText: '乙', replaceAll: true },
+      { oldText: '丙', newText: '' },
+    ] });
+    expect(sessions).toEqual(['乙$$\n中间\n乙']);
+  });
+
+  it('rejects the entire replacement batch before review if any match fails or overlaps', async () => {
+    const sessions: string[] = [];
+    const tool = createTools('甲乙甲', sessions)
+      .find(item => item.definition.function.name === 'replace_markdown_section')!;
+    const first = { oldText: '甲乙', newText: '丙' };
+    for (const oldText of ['丙', '甲', '乙甲']) {
+      await expect(tool.handler({ replacements: [first, { oldText, newText: '丁' }] })).rejects.toThrow('replacements[1]');
+    }
+    await expect(tool.handler({ ...first, replacements: [first] })).rejects.toThrow('混用');
+    await expect(tool.handler({ replacements: [] })).rejects.toThrow('非空数组');
+    expect(sessions).toEqual([]);
+  });
+
   it('supports regex replacement with capture groups when useRegex is set', async () => {
     const markdown = '# 标题\n版本 v1.0.0 于 2026-01-01 发布\n版本 v2.3.1 于 2026-05-20 发布';
     const sessions: string[] = [];

@@ -131,7 +131,7 @@ export default function App() {
   const {
     diffReviewSession, handleAcceptHunk, handleRejectHunk, handleAcceptAllHunks,
     handleRejectAllHunks, handleApplyResolution, handleCancelReview, startDiffReview,
-  } = useAiDiffReview(markdown, setMarkdown, setIsDocumentDirty);
+  } = useAiDiffReview(markdownRef, setMarkdown, setIsDocumentDirty);
 
   // UI Theme Mode: 'system' | 'light' | 'dark' (Default is 'system')
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
@@ -960,7 +960,10 @@ export default function App() {
     // 工具在整轮对话里持有的是发消息那一刻的快照，保存必须走最新一次渲染的处理器，
     // 否则同轮里 AI 刚应用的正文/主题改动会以旧内容落盘。
     onSaveDocument: (saveOptions) => saveDocumentRef.current(false, saveOptions),
-    onStartDiffReview: startDiffReview,
+    onStartDiffReview: (session, autoApprove) => {
+      if (!hasActiveDocument || activeDocumentIdRef.current !== documentId) throw new Error('当前文档已切换，无法应用修改。');
+      return startDiffReview(session, autoApprove);
+    },
     onCancelDiffReview: handleCancelReview
   };
 

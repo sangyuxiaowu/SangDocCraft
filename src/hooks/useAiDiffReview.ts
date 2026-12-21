@@ -5,7 +5,7 @@ import { acceptHunk, rejectHunk, acceptAllHunks, rejectAllHunks, reconstructFrom
 import type { DiffReviewResult } from '../utils/aiAssistantService';
 
 export function useAiDiffReview(
-  markdown: string,
+  markdownRef: React.RefObject<string>,
   setMarkdown: Dispatch<SetStateAction<string>>,
   setIsDocumentDirty: Dispatch<SetStateAction<boolean>>,
 ) {
@@ -44,7 +44,7 @@ export function useAiDiffReview(
   const handleApplyResolution = async () => {
     const session = diffReviewSessionRef.current;
     if (!session) return;
-    if (markdown !== session.originalText) {
+    if (markdownRef.current !== session.originalText) {
       const ok = await modal.confirm({
         title: '文档已被修改',
         message: '审查开始后正文发生了变化（可能是手动编辑）。继续应用会用审查结果覆盖这些改动，是否继续？',
@@ -59,6 +59,7 @@ export function useAiDiffReview(
     }
     const finalMarkdown = reconstructFromHunks(session.hunks);
     const changeHunks = session.hunks.filter(hunk => hunk.type === 'change');
+    markdownRef.current = finalMarkdown;
     setMarkdown(finalMarkdown);
     setIsDocumentDirty(true);
     setDiffReviewSession(null);
@@ -72,7 +73,21 @@ export function useAiDiffReview(
     diffReviewResolverRef.current = null;
   };
 
-  const startDiffReview = (session: DiffReviewSession) => new Promise<DiffReviewResult>(resolve => {
+  const startDiffReview = (session: DiffReviewSession, autoApprove = false) => new Promise<DiffReviewResult>(resolve => {
+    if (diffReviewSessionRef.current) throw new Error('请先完成当前正文审查。');
+    if (autoApprove && markdownRef.current === session.originalText) {
+      markdownRef.current = session.modifiedText;
+      setMarkdown(session.modifiedText);
+      setIsDocumentDirty(true);
+      resolve({
+        markdown: session.modifiedText,
+        acceptedCount: session.hunks.filter(hunk => hunk.type === 'change').length,
+        rejectedCount: 0,
+        cancelled: false,
+        autoApproved: true,
+      });
+      return;
+    }
     diffReviewResolverRef.current = resolve;
     diffReviewSessionRef.current = session;
     setDiffReviewSession(session);

@@ -117,6 +117,8 @@ export function DocumentAssistant({ open, onOpenChange, documentId, toolContext,
   const [configLoading, setConfigLoading] = useState(true);
   const [configError, setConfigError] = useState('');
   const [keyError, setKeyError] = useState(false);
+  const [autoApprove, setAutoApprove] = useState(false);
+  const approvalSession = useRef<string | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const memory = useMemo(() => createAiDocumentStorage(initialData, () => onChangeRef.current(documentId)), [documentId, initialData]);
@@ -167,6 +169,10 @@ export function DocumentAssistant({ open, onOpenChange, documentId, toolContext,
       instructions: config.systemPrompt, maxOutputTokens: model.maxTokens,
       tools: [...adaptAiTools(buildAiTools({
         ...toolContext,
+        onStartDiffReview: session => {
+          events.signal.throwIfAborted();
+          return toolContext.onStartDiffReview(session, approvalSession.current === assistant.activeSessionId);
+        },
         getAiSessionSnapshotState: () => {
           const sessionId = assistant.activeSessionId;
           return {
@@ -192,6 +198,11 @@ export function DocumentAssistant({ open, onOpenChange, documentId, toolContext,
       ...(model.thinkingAvailable ? { reasoningEffort: model.thinkingEnabled ? getSelectedReasoningEffort(model) : 'none' } : {}),
     })(messages, events.signal, events.onText);
   }, memory.storage, { features: documentAiFeatures, messageQueue: true, beforeRegenerate: confirmRegeneration });
+
+  useEffect(() => {
+    approvalSession.current = null;
+    setAutoApprove(false);
+  }, [documentId, assistant.activeSessionId]);
 
   useEffect(() => {
     knownAiSessionIdsRef.current = new Set(initialData?.snapshot?.sessions.map(session => session.id) ?? []);
@@ -238,6 +249,30 @@ export function DocumentAssistant({ open, onOpenChange, documentId, toolContext,
         return args && typeof args === 'object' && 'modelConfigId' in args ? config.imageModels?.find(model => model.id === args.modelConfigId) : undefined;
       } catch { return undefined; }
     }} sumUsage={sumUsage}
+    renderComposerToolbar={() => (
+      <label
+        className={`sdc-auto-approve-toggle${autoApprove ? ' is-active' : ''}${assistant.loading ? ' is-disabled' : ''}`}
+        title="仅当前会话生效。开启后直接应用后续正文修改，原文有变化时仍需审查。"
+      >
+        <input
+          type="checkbox"
+          role="switch"
+          className="sdc-auto-approve-input"
+          checked={autoApprove}
+          disabled={assistant.loading}
+          onChange={event => {
+            approvalSession.current = event.target.checked ? assistant.activeSessionId : null;
+            setAutoApprove(event.target.checked);
+          }}
+        />
+        <span className="sdc-auto-approve-track" aria-hidden="true">
+          <span className="sdc-auto-approve-thumb" />
+        </span>
+        <span className="sdc-auto-approve-label">自动审批正文</span>
+        <span className="sdc-auto-approve-divider" aria-hidden="true" />
+        <span className="sdc-auto-approve-hint">{autoApprove ? '本会话直接应用' : '查看差异后确认'}</span>
+      </label>
+    )}
     renderMarkdown={content => <div className="cf-ai-markdown" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(marked.parse(content, { async: false })) }} />}
     renderUsage={(prompt, english) => <TokenUsageBar usage={sessionUsageSummary(assistant.sessions.find(session => session.id === assistant.activeSessionId), active.model, active.endpoint.endpoint, config.systemPrompt, prompt)} model={active.model} busy={assistant.busy} english={english} />}
     renderModelControls={(disabled, english) => <ModelControls config={config} configure={configure} resolveSelection={resolveSelection} selectModel={selectModel} updateActiveModel={updateActiveModel} disabled={disabled} english={english} />}

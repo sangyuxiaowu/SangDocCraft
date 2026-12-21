@@ -147,7 +147,11 @@ vi.mock('./components/ai/DocumentAssistant', () => ({
     return <><span data-testid="ai-panel-state">{open ? '打开' : '关闭'}</span><button onClick={() => onChange(documentId)}>AI 变更</button><button onClick={() => onBusyChange(documentId, true)}>AI 开始</button><button onClick={() => onBusyChange(documentId, false)}>AI 完成</button><button onClick={() => { void toolContext.onSaveDocumentImage?.(new Blob(['image'], { type: 'image/png' }), 'AI 图片说明', new AbortController().signal); }}>保存 AI 图片</button><button onClick={() => { void toolContext.onStartDiffReview({
       id: 'review', originalText: 'first', modifiedText: 'second',
       hunks: createDiffHunks('first', 'second'), createdAt: new Date().toISOString(),
-    }); }}>开始审查</button></>;
+    }); }}>开始审查</button>
+    <button onClick={() => { void toolContext.onStartDiffReview({
+      id: 'auto', originalText: 'first', modifiedText: 'AI 修改',
+      hunks: createDiffHunks('first', 'AI 修改'), createdAt: new Date().toISOString(),
+    }, true); }}>自动审批</button></>;
   },
 }));
 vi.mock('./components/ModalDialogContainer', () => ({ ModalDialogContainer: () => null }));
@@ -229,6 +233,20 @@ describe('document saving', () => {
     expect(pendingSaves).toHaveLength(2);
     await act(async () => { pendingSaves[1](); });
     expect(container.querySelector('output')?.textContent).toBe('saved');
+  });
+
+  it('auto-approves only when the body still matches the AI edit baseline', async () => {
+    await act(async () => { root.render(<App />); });
+    await act(async () => { click('新建'); });
+    await act(async () => { click('第一次编辑'); });
+    await act(async () => { click('自动审批'); });
+    expect(container.querySelector('[data-testid="body"]')?.textContent).toBe('AI 修改');
+    expect(container.textContent).not.toContain('应用审查');
+
+    await act(async () => { click('第二次编辑'); });
+    await act(async () => { click('自动审批'); });
+    expect(container.querySelector('[data-testid="body"]')?.textContent).toBe('second');
+    expect(container.textContent).toContain('应用审查');
   });
 
   it('defers auto-save while AI runs and retries when it finishes', async () => {
